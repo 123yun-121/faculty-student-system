@@ -50,7 +50,8 @@ faculty-student-system/
 ├─ docs/                       # 需求、分工、接口、开发日志
 │  ├─ 01-需求说明书.md
 │  ├─ 02-分工与接口约定.md
-│  └─ 03-开发日志.md
+│  ├─ 03-开发日志.md
+│  └─ 04-Git协作入门.md
 ├─ include/sms/                # 公共头文件（队友只 include 这里）
 │  ├─ common.h                 # Role、SmsException、requireRole
 │  ├─ Security.h / Session.h
