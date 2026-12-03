@@ -1,0 +1,22 @@
+# 构建产物
+bin/*
+!bin/.gitkeep
+build/
+*.exe
+*.o
+*.obj
+
+# 运行时数据（示例数据在 data/sample/）
+data/*.txt
+logs/*.log
+export/*
+!export/.gitkeep
+backup/*
+!backup/.gitkeep
+
+# IDE / 系统
+.vscode/
+.idea/
+*.user
+Thumbs.db
+.DS_Store
