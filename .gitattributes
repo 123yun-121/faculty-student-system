@@ -1,0 +1,8 @@
+* text=auto
+
+# Windows 批处理必须是 CRLF，否则 cmd 可能解析错误
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Shell 脚本保持 LF
+*.sh text eol=lf
