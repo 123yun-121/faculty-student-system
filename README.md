@@ -57,7 +57,9 @@ faculty-student-system/
 │  ├─ Security.h / Session.h
 │  ├─ Score.h / ClassInfo.h / Subject.h
 │  ├─ User.h / Student.h / Teacher.h / Admin.h
-│  └─ UserManager.h / LogManager.h / FileManager.h
+│  ├─ UserManager.h / LogManager.h / FileManager.h
+│  ├─ StudentRecord.h / TeacherRecord.h
+│  └─ AdminService.h / AdminMenu.h
 ├─ src/
 │  ├─ core/                    # 实体与工具：Account/Security/Score/User/...
 │  ├─ service/                 # 业务层：UserManager/StudentService/...
@@ -84,7 +86,7 @@ faculty-student-system/
 
 ## 数据与日志
 
-- 数据文件：`data/users.txt`、`data/students.txt`、`data/scores.txt`、`data/classes.txt`、`data/subjects.txt`；
+- 数据文件：`data/users.txt`、`data/students.txt`、`data/teachers.txt`、`data/scores.txt`、`data/classes.txt`、`data/subjects.txt`；
 - 字段分隔符：`|`，一行一条记录；
 - 日志文件：`logs/operation.log`，格式 `时间|账号|角色|操作|详情`；
 - 密码统一经 `Security::hash` 存储，不保存明文。

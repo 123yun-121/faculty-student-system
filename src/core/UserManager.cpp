@@ -113,18 +113,20 @@ bool UserManager::setEnabled(const std::string& account, bool enabled) {
 }
 
 void UserManager::load() {
-    users_.clear();
+    // 先解析到临时容器，成功后再替换；解析失败时保留原数据
+    std::vector<std::unique_ptr<User>> loaded;
     for (const auto& line : FileManager::readLines(userFile_)) {
         if (line.empty()) {
             continue;
         }
 
         auto user = User::deserialize(line);
-        if (findUser(users_, user->getAccount()) != nullptr) {
+        if (findUser(loaded, user->getAccount()) != nullptr) {
             throw SmsException("users.txt 中存在重复账号：" + user->getAccount());
         }
-        users_.push_back(std::move(user));
+        loaded.push_back(std::move(user));
     }
+    users_.swap(loaded);
 }
 
 void UserManager::save() const {

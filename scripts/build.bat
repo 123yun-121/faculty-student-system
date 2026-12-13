@@ -12,7 +12,7 @@ if not exist "bin" mkdir "bin"
 set "SOURCES="
 for /r "src" %%f in (*.cpp) do set "SOURCES=!SOURCES! "%%f""
 
-"%CXX%" -std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ ^
+"%CXX%" -std=c++17 -finput-charset=UTF-8 -fexec-charset=UTF-8 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ ^
     -Iinclude !SOURCES! -o bin\sms.exe
 
 if errorlevel 1 (
