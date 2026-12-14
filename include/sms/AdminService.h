@@ -66,11 +66,11 @@ public:
     // ---------- 成绩 ----------
     std::vector<std::string> listScores(const User& admin,
                                         const std::string& studentId = "",
-                                        const std::string& subject = "") const;
+                                        const std::string& courseId = "") const;
     bool setScore(const User& admin, const std::string& studentId,
-                  const std::string& subject, double value);
+                  const std::string& courseId, double value);
     bool deleteScore(const User& admin, const std::string& studentId,
-                     const std::string& subject);
+                     const std::string& courseId);
 
     // ---------- 班级 ----------
     std::vector<std::string> listClasses(const User& admin) const;
@@ -86,10 +86,11 @@ public:
 
     // ---------- 科目 ----------
     std::vector<std::string> listSubjects(const User& admin) const;
-    bool addSubject(const User& admin, const std::string& name);
-    bool renameSubject(const User& admin, const std::string& oldName,
+    bool addSubject(const User& admin, const std::string& courseId,
+                    const std::string& name);
+    bool renameSubject(const User& admin, const std::string& courseId,
                        const std::string& newName);
-    bool deleteSubject(const User& admin, const std::string& name);
+    bool deleteSubject(const User& admin, const std::string& courseId);
 
     // ---------- 日志 / 备份 ----------
     std::vector<std::string> queryLogs(const User& admin,

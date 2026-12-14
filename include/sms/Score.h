@@ -5,15 +5,16 @@
 
 namespace sms {
 
-// 成绩实体：对应成绩管理系统中的一条单科成绩
-// 文件格式：studentId|subject|value
+// 成绩实体：studentId|courseId|value
 class Score {
 public:
     Score() = default;
-    Score(std::string studentId, std::string subject, double value);
+    Score(std::string studentId, std::string courseId, double value);
 
     const std::string& getStudentId() const { return studentId_; }
-    const std::string& getSubject() const { return subject_; }
+    const std::string& getCourseId() const { return courseId_; }
+    // 兼容旧接口：现在返回课程号
+    const std::string& getSubject() const { return courseId_; }
     double getValue() const { return value_; }
     void setValue(double value);   // 校验 0—100，越界抛 SmsException
 
@@ -28,7 +29,7 @@ public:
 
     Score& operator+=(double delta);   // 调分，越界抛 SmsException
 
-    bool operator==(const Score& other) const;  // 学号 + 科目相同
+    bool operator==(const Score& other) const;  // 学号 + 课程号相同
     bool operator<(const Score& other) const;   // 先比分数，再比学号（稳定排序）
     explicit operator double() const;           // 统计总分/平均分
 
@@ -42,7 +43,7 @@ private:
     static void checkRange(double value);
 
     std::string studentId_;
-    std::string subject_;
+    std::string courseId_;
     double value_{0.0};
 };
 

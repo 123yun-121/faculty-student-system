@@ -54,21 +54,21 @@ T001|王老师|13900000001
 
 ## subjects.txt
 
-一行一个科目名：
+格式：`courseId|name`
 
 ```
-C++程序设计
-高等数学
+CS101|C++程序设计
+MA101|高等数学
 ```
 
 ## scores.txt
 
-格式：`studentId|subject|value`
+格式：`studentId|courseId|value`
 
 ```
-S001|C++程序设计|88.5
-S001|高等数学|91
-S002|C++程序设计|76
+S001|CS101|88.5
+S001|MA101|91
+S002|CS101|76
 ```
 
-科目名要和 `subjects.txt` 保持一致。
+成绩用课程号关联；课程改名不影响成绩，删除课程前会检查是否还有成绩引用。

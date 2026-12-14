@@ -138,8 +138,18 @@ int findClass(const std::vector<ClassInfo>& classes,
     return -1;
 }
 
-int findSubject(const std::vector<Subject>& subjects,
-                const std::string& name) {
+int findSubjectById(const std::vector<Subject>& subjects,
+                    const std::string& courseId) {
+    for (std::size_t i = 0; i < subjects.size(); ++i) {
+        if (subjects[i].getCourseId() == courseId) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int findSubjectByName(const std::vector<Subject>& subjects,
+                      const std::string& name) {
     for (std::size_t i = 0; i < subjects.size(); ++i) {
         if (subjects[i].getName() == name) {
             return static_cast<int>(i);
@@ -659,40 +669,53 @@ bool AdminService::deleteTeacher(const User& admin,
 
 std::vector<std::string> AdminService::listScores(
     const User& admin, const std::string& studentId,
-    const std::string& subject) const {
+    const std::string& courseId) const {
     requireAdmin(admin);
 
+    const auto subjects = loadSubjects(dataDir_);
     std::vector<std::string> result;
     for (const auto& score : loadScores(dataDir_)) {
         if (!studentId.empty() && score.getStudentId() != studentId) {
             continue;
         }
-        if (!subject.empty() && score.getSubject() != subject) {
+        if (!courseId.empty() && score.getCourseId() != courseId) {
             continue;
         }
-        result.push_back(score.getStudentId() + " | " + score.getSubject() +
+
+        std::string label = score.getCourseId();
+        for (const auto& subject : subjects) {
+            if (subject.getCourseId() == score.getCourseId()) {
+                label += " (" + subject.getName() + ")";
+                break;
+            }
+        }
+        result.push_back(score.getStudentId() + " | " + label +
                          " | " + formatScore(score.getValue()));
     }
     return result;
 }
 
 bool AdminService::setScore(const User& admin, const std::string& studentId,
-                            const std::string& subject, double value) {
+                            const std::string& courseId, double value) {
     requireAdmin(admin);
 
-    if (subject.empty()) {
-        throw SmsException("科目不能为空");
+    if (courseId.empty()) {
+        throw SmsException("课程号不能为空");
     }
     if (findStudent(loadStudents(dataDir_), studentId) < 0) {
         throw SmsException("学生不存在：" + studentId);
     }
+    if (findSubjectById(loadSubjects(dataDir_), courseId) < 0) {
+        throw SmsException("课程不存在：" + courseId);
+    }
 
-    Score checked(studentId, subject, value);   // 校验 0—100
+    Score checked(studentId, courseId, value);   // 校验 0—100
     auto scores = loadScores(dataDir_);
 
     bool found = false;
     for (auto& score : scores) {
-        if (score.getStudentId() == studentId && score.getSubject() == subject) {
+        if (score.getStudentId() == studentId &&
+            score.getCourseId() == courseId) {
             score.setValue(value);
             found = true;
             break;
@@ -705,20 +728,20 @@ bool AdminService::setScore(const User& admin, const std::string& studentId,
 
     LogManager::instance().record(admin.getAccount(), admin.roleName(),
                                   "管理员录入/修改成绩",
-                                  studentId + " " + subject);
+                                  studentId + " " + courseId);
     return true;
 }
 
 bool AdminService::deleteScore(const User& admin, const std::string& studentId,
-                               const std::string& subject) {
+                               const std::string& courseId) {
     requireAdmin(admin);
 
     auto scores = loadScores(dataDir_);
     const auto newEnd = std::remove_if(
         scores.begin(), scores.end(),
-        [&studentId, &subject](const Score& score) {
+        [&studentId, &courseId](const Score& score) {
             return score.getStudentId() == studentId &&
-                   score.getSubject() == subject;
+                   score.getCourseId() == courseId;
         });
     if (newEnd == scores.end()) {
         return false;
@@ -727,7 +750,7 @@ bool AdminService::deleteScore(const User& admin, const std::string& studentId,
     scores.erase(newEnd, scores.end());
     saveScores(dataDir_, scores);
     LogManager::instance().record(admin.getAccount(), admin.roleName(),
-                                  "管理员删除成绩", studentId + " " + subject);
+                                  "管理员删除成绩", studentId + " " + courseId);
     return true;
 }
 
@@ -858,76 +881,70 @@ std::vector<std::string> AdminService::listSubjects(const User& admin) const {
 
     std::vector<std::string> result;
     for (const auto& subject : loadSubjects(dataDir_)) {
-        result.push_back(subject.getName());
+        result.push_back(subject.getCourseId() + " | " + subject.getName());
     }
     return result;
 }
 
-bool AdminService::addSubject(const User& admin, const std::string& name) {
+bool AdminService::addSubject(const User& admin, const std::string& courseId,
+                              const std::string& name) {
     requireAdmin(admin);
 
-    if (name.empty()) {
-        throw SmsException("科目名不能为空");
+    if (courseId.empty() || name.empty()) {
+        throw SmsException("课程号和课程名不能为空");
     }
 
     auto subjects = loadSubjects(dataDir_);
-    if (findSubject(subjects, name) >= 0) {
+    if (findSubjectById(subjects, courseId) >= 0 ||
+        findSubjectByName(subjects, name) >= 0) {
         return false;
     }
 
-    subjects.emplace_back(name);
+    subjects.emplace_back(courseId, name);
     saveSubjects(dataDir_, subjects);
     LogManager::instance().record(admin.getAccount(), admin.roleName(),
-                                  "管理员新增科目", name);
+                                  "管理员新增课程",
+                                  courseId + " " + name);
     return true;
 }
 
-bool AdminService::renameSubject(const User& admin, const std::string& oldName,
+bool AdminService::renameSubject(const User& admin, const std::string& courseId,
                                  const std::string& newName) {
     requireAdmin(admin);
 
     if (newName.empty()) {
-        throw SmsException("新科目名不能为空");
+        throw SmsException("新课程名不能为空");
     }
 
     auto subjects = loadSubjects(dataDir_);
-    const int index = findSubject(subjects, oldName);
-    if (index < 0 || findSubject(subjects, newName) >= 0) {
+    const int index = findSubjectById(subjects, courseId);
+    if (index < 0 || findSubjectByName(subjects, newName) >= 0) {
         return false;
     }
 
+    const std::string oldName = subjects[static_cast<std::size_t>(index)].getName();
     subjects[static_cast<std::size_t>(index)].setName(newName);
     saveSubjects(dataDir_, subjects);
 
-    auto scores = loadScores(dataDir_);
-    bool changed = false;
-    for (auto& score : scores) {
-        if (score.getSubject() == oldName) {
-            score = Score(score.getStudentId(), newName, score.getValue());
-            changed = true;
-        }
-    }
-    if (changed) {
-        saveScores(dataDir_, scores);
-    }
-
+    // 成绩引用课程号，课程改名不影响 scores.txt
     LogManager::instance().record(admin.getAccount(), admin.roleName(),
-                                  "管理员修改科目名",
-                                  oldName + " -> " + newName);
+                                  "管理员修改课程名",
+                                  courseId + " " + oldName + " -> " + newName);
     return true;
 }
 
-bool AdminService::deleteSubject(const User& admin, const std::string& name) {
+bool AdminService::deleteSubject(const User& admin,
+                                 const std::string& courseId) {
     requireAdmin(admin);
 
     for (const auto& score : loadScores(dataDir_)) {
-        if (score.getSubject() == name) {
-            throw SmsException("该科目已有成绩，不能删除");
+        if (score.getCourseId() == courseId) {
+            throw SmsException("该课程已有成绩，不能删除");
         }
     }
 
     auto subjects = loadSubjects(dataDir_);
-    const int index = findSubject(subjects, name);
+    const int index = findSubjectById(subjects, courseId);
     if (index < 0) {
         return false;
     }
@@ -935,7 +952,7 @@ bool AdminService::deleteSubject(const User& admin, const std::string& name) {
     subjects.erase(subjects.begin() + index);
     saveSubjects(dataDir_, subjects);
     LogManager::instance().record(admin.getAccount(), admin.roleName(),
-                                  "管理员删除科目", name);
+                                  "管理员删除课程", courseId);
     return true;
 }
 

@@ -28,6 +28,9 @@ int readInt(const std::string& prompt) {
     std::cout << prompt;
     int value = -1;
     if (!(std::cin >> value)) {
+        if (std::cin.eof()) {
+            return -2;   // 输入结束：让菜单退出，避免死循环
+        }
         std::cin.clear();
         std::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
         return -1;
@@ -70,7 +73,7 @@ void printMainMenu() {
               << "10. 学生资料管理\n"
               << "11. 成绩管理\n"
               << "12. 班级管理\n"
-              << "13. 科目管理\n"
+              << "13. 课程管理\n"
               << "14. 查看操作日志\n"
               << "15. 导出操作日志\n"
               << "16. 清空操作日志\n"
@@ -89,6 +92,9 @@ void runBatchMenu(AdminService& service, const User& admin) {
                   << "5. 批量删除账号（仅账号，一行一个账号）\n"
                   << "0. 返回\n";
         const int choice = readInt("请选择：");
+        if (choice == -2) {
+            return;   // 输入结束
+        }
         if (choice == 0) {
             return;
         }
@@ -146,6 +152,9 @@ void runStudentDataMenu(AdminService& service, const User& admin) {
                   << "3. 删除学生（账号 + 资料 + 成绩 + 班级关系）\n"
                   << "0. 返回\n";
         const int choice = readInt("请选择：");
+        if (choice == -2) {
+            return;   // 输入结束
+        }
         if (choice == 0) {
             return;
         }
@@ -199,6 +208,9 @@ void runScoreMenu(AdminService& service, const User& admin) {
                   << "3. 删除成绩\n"
                   << "0. 返回\n";
         const int choice = readInt("请选择：");
+        if (choice == -2) {
+            return;   // 输入结束
+        }
         if (choice == 0) {
             return;
         }
@@ -207,22 +219,22 @@ void runScoreMenu(AdminService& service, const User& admin) {
             switch (choice) {
                 case 1: {
                     const std::string studentId = optional(readToken("学号（- 表示全部）："));
-                    const std::string subject = optional(readToken("科目（- 表示全部）："));
-                    printLines(service.listScores(admin, studentId, subject));
+                    const std::string courseId = optional(readToken("课程号（- 表示全部）："));
+                    printLines(service.listScores(admin, studentId, courseId));
                     break;
                 }
                 case 2: {
                     const std::string studentId = readToken("学号：");
-                    const std::string subject = readToken("科目：");
+                    const std::string courseId = readToken("课程号：");
                     const double value = readDouble("分数（0-100）：");
-                    service.setScore(admin, studentId, subject, value);
+                    service.setScore(admin, studentId, courseId, value);
                     std::cout << "成绩已保存。\n";
                     break;
                 }
                 case 3: {
                     const std::string studentId = readToken("学号：");
-                    const std::string subject = readToken("科目：");
-                    if (service.deleteScore(admin, studentId, subject)) {
+                    const std::string courseId = readToken("课程号：");
+                    if (service.deleteScore(admin, studentId, courseId)) {
                         std::cout << "成绩已删除。\n";
                     } else {
                         std::cout << "没有找到该成绩。\n";
@@ -250,6 +262,9 @@ void runClassMenu(AdminService& service, const User& admin) {
                   << "6. 学生移出班级\n"
                   << "0. 返回\n";
         const int choice = readInt("请选择：");
+        if (choice == -2) {
+            return;   // 输入结束
+        }
         if (choice == 0) {
             return;
         }
@@ -323,13 +338,16 @@ void runClassMenu(AdminService& service, const User& admin) {
 
 void runSubjectMenu(AdminService& service, const User& admin) {
     while (true) {
-        std::cout << "\n===== 科目管理 =====\n"
-                  << "1. 查看科目\n"
-                  << "2. 新增科目\n"
-                  << "3. 修改科目名\n"
-                  << "4. 删除科目\n"
+        std::cout << "\n===== 课程管理 =====\n"
+                  << "1. 查看课程\n"
+                  << "2. 新增课程\n"
+                  << "3. 修改课程名\n"
+                  << "4. 删除课程\n"
                   << "0. 返回\n";
         const int choice = readInt("请选择：");
+        if (choice == -2) {
+            return;   // 输入结束
+        }
         if (choice == 0) {
             return;
         }
@@ -340,32 +358,33 @@ void runSubjectMenu(AdminService& service, const User& admin) {
                     printLines(service.listSubjects(admin));
                     break;
                 case 2: {
-                    const std::string name = readToken("科目名：");
-                    if (service.addSubject(admin, name)) {
-                        std::cout << "科目已新增。\n";
+                    const std::string courseId = readToken("课程号：");
+                    const std::string name = readToken("课程名：");
+                    if (service.addSubject(admin, courseId, name)) {
+                        std::cout << "课程已新增。\n";
                     } else {
-                        std::cout << "科目已存在。\n";
+                        std::cout << "课程号或课程名已存在。\n";
                     }
                     break;
                 }
                 case 3: {
-                    const std::string oldName = readToken("原科目名：");
-                    const std::string newName = readToken("新科目名：");
-                    if (service.renameSubject(admin, oldName, newName)) {
-                        std::cout << "科目名已修改，相关成绩同步更新。\n";
+                    const std::string courseId = readToken("课程号：");
+                    const std::string newName = readToken("新课程名：");
+                    if (service.renameSubject(admin, courseId, newName)) {
+                        std::cout << "课程名已修改，成绩按课程号关联，不需要改成绩。\n";
                     } else {
-                        std::cout << "原科目不存在或新科目已存在。\n";
+                        std::cout << "课程号不存在或新课程名已存在。\n";
                     }
                     break;
                 }
                 case 4: {
-                    const std::string name = readToken("科目名：");
-                    const int confirm = readInt("确认删除科目？1 确认，0 取消：");
+                    const std::string courseId = readToken("课程号：");
+                    const int confirm = readInt("确认删除课程？1 确认，0 取消：");
                     if (confirm == 1) {
-                        if (service.deleteSubject(admin, name)) {
-                            std::cout << "科目已删除。\n";
+                        if (service.deleteSubject(admin, courseId)) {
+                            std::cout << "课程已删除。\n";
                         } else {
-                            std::cout << "科目不存在。\n";
+                            std::cout << "课程不存在。\n";
                         }
                     }
                     break;
@@ -386,6 +405,9 @@ void runAdminMenu(AdminService& service, const User& admin) {
     while (true) {
         printMainMenu();
         const int choice = readInt("请选择：");
+        if (choice == -2) {
+            return;   // 输入结束
+        }
 
         try {
             switch (choice) {
