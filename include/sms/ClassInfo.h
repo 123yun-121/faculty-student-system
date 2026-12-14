@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace sms {
@@ -16,6 +17,7 @@ public:
     const std::string& getTeacherId() const { return teacherId_; }
     const std::vector<std::string>& getStudents() const { return studentIds_; }
 
+    void setTeacherId(std::string teacherId) { teacherId_ = std::move(teacherId); }
     void addStudent(const std::string& studentId);
     bool removeStudent(const std::string& studentId);   // 不存在返回 false
 

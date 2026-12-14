@@ -12,8 +12,8 @@
 
 namespace sms {
 
-Score::Score(std::string studentId, std::string subject, double value)
-    : studentId_(std::move(studentId)), subject_(std::move(subject)) {
+Score::Score(std::string studentId, std::string courseId, double value)
+    : studentId_(std::move(studentId)), courseId_(std::move(courseId)) {
     setValue(value);
 }
 
@@ -57,7 +57,7 @@ Score& Score::operator+=(double delta) {
 }
 
 bool Score::operator==(const Score& other) const {
-    return studentId_ == other.studentId_ && subject_ == other.subject_;
+    return studentId_ == other.studentId_ && courseId_ == other.courseId_;
 }
 
 bool Score::operator<(const Score& other) const {
@@ -67,7 +67,7 @@ bool Score::operator<(const Score& other) const {
     if (studentId_ != other.studentId_) {
         return studentId_ < other.studentId_;
     }
-    return subject_ < other.subject_;
+    return courseId_ < other.courseId_;
 }
 
 Score::operator double() const {
@@ -78,7 +78,7 @@ std::ostream& operator<<(std::ostream& os, const Score& score) {
     const auto flags = os.flags();
     const auto precision = os.precision();
 
-    os << score.studentId_ << ' ' << score.subject_ << ' '
+    os << score.studentId_ << ' ' << score.courseId_ << ' '
        << std::fixed << std::setprecision(1) << score.value_;
 
     os.flags(flags);
@@ -88,15 +88,15 @@ std::ostream& operator<<(std::ostream& os, const Score& score) {
 
 std::istream& operator>>(std::istream& is, Score& score) {
     std::string studentId;
-    std::string subject;
+    std::string courseId;
     double value = 0.0;
 
-    if (!(is >> studentId >> subject >> value)) {
+    if (!(is >> studentId >> courseId >> value)) {
         return is;   // 格式错误，failbit 已置位
     }
 
     try {
-        score = Score(studentId, subject, value);
+        score = Score(studentId, courseId, value);
     } catch (const SmsException&) {
         is.setstate(std::ios::failbit);
     }
@@ -104,7 +104,7 @@ std::istream& operator>>(std::istream& is, Score& score) {
 }
 
 std::string Score::serialize() const {
-    return studentId_ + "|" + subject_ + "|" + std::to_string(value_);
+    return studentId_ + "|" + courseId_ + "|" + std::to_string(value_);
 }
 
 Score Score::deserialize(const std::string& line) {

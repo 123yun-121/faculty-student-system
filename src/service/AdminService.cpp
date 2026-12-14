@@ -1,0 +1,1028 @@
+#include "sms/AdminService.h"
+
+#include <algorithm>
+#include <iomanip>
+#include <memory>
+#include <sstream>
+#include <utility>
+#include <vector>
+
+#include "sms/Admin.h"
+#include "sms/ClassInfo.h"
+#include "sms/FileManager.h"
+#include "sms/LogManager.h"
+#include "sms/Score.h"
+#include "sms/Student.h"
+#include "sms/StudentRecord.h"
+#include "sms/Subject.h"
+#include "sms/Teacher.h"
+#include "sms/TeacherRecord.h"
+#include "sms/User.h"
+#include "sms/UserManager.h"
+#include "sms/common.h"
+
+namespace sms {
+
+namespace {
+
+const std::vector<std::string> kDataFiles = {
+    "users.txt", "students.txt", "teachers.txt", "scores.txt",
+    "classes.txt", "subjects.txt"};
+
+std::vector<std::string> split(const std::string& line) {
+    std::vector<std::string> parts;
+    std::stringstream ss(line);
+    std::string token;
+    while (std::getline(ss, token, '|')) {
+        parts.push_back(token);
+    }
+    return parts;
+}
+
+std::vector<StudentRecord> loadStudents(const std::string& dataDir) {
+    return FileManager::loadAll<StudentRecord>(dataDir + "/students.txt");
+}
+
+void saveStudents(const std::string& dataDir,
+                  const std::vector<StudentRecord>& records) {
+    std::vector<std::string> lines;
+    lines.reserve(records.size());
+    for (const auto& record : records) {
+        lines.push_back(record.serialize());
+    }
+    FileManager::writeLines(dataDir + "/students.txt", lines);
+}
+
+std::vector<TeacherRecord> loadTeachers(const std::string& dataDir) {
+    return FileManager::loadAll<TeacherRecord>(dataDir + "/teachers.txt");
+}
+
+void saveTeachers(const std::string& dataDir,
+                  const std::vector<TeacherRecord>& records) {
+    std::vector<std::string> lines;
+    lines.reserve(records.size());
+    for (const auto& record : records) {
+        lines.push_back(record.serialize());
+    }
+    FileManager::writeLines(dataDir + "/teachers.txt", lines);
+}
+
+std::vector<Score> loadScores(const std::string& dataDir) {
+    return FileManager::loadAll<Score>(dataDir + "/scores.txt");
+}
+
+void saveScores(const std::string& dataDir, const std::vector<Score>& scores) {
+    std::vector<std::string> lines;
+    lines.reserve(scores.size());
+    for (const auto& score : scores) {
+        lines.push_back(score.serialize());
+    }
+    FileManager::writeLines(dataDir + "/scores.txt", lines);
+}
+
+std::vector<ClassInfo> loadClasses(const std::string& dataDir) {
+    return FileManager::loadAll<ClassInfo>(dataDir + "/classes.txt");
+}
+
+void saveClasses(const std::string& dataDir,
+                 const std::vector<ClassInfo>& classes) {
+    std::vector<std::string> lines;
+    lines.reserve(classes.size());
+    for (const auto& item : classes) {
+        lines.push_back(item.serialize());
+    }
+    FileManager::writeLines(dataDir + "/classes.txt", lines);
+}
+
+std::vector<Subject> loadSubjects(const std::string& dataDir) {
+    return FileManager::loadAll<Subject>(dataDir + "/subjects.txt");
+}
+
+void saveSubjects(const std::string& dataDir,
+                  const std::vector<Subject>& subjects) {
+    std::vector<std::string> lines;
+    lines.reserve(subjects.size());
+    for (const auto& subject : subjects) {
+        lines.push_back(subject.serialize());
+    }
+    FileManager::writeLines(dataDir + "/subjects.txt", lines);
+}
+
+int findStudent(const std::vector<StudentRecord>& records,
+                const std::string& studentId) {
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        if (records[i].studentId == studentId) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int findTeacher(const std::vector<TeacherRecord>& records,
+                const std::string& teacherId) {
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        if (records[i].teacherId == teacherId) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int findClass(const std::vector<ClassInfo>& classes,
+              const std::string& className) {
+    for (std::size_t i = 0; i < classes.size(); ++i) {
+        if (classes[i].getName() == className) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int findSubjectById(const std::vector<Subject>& subjects,
+                    const std::string& courseId) {
+    for (std::size_t i = 0; i < subjects.size(); ++i) {
+        if (subjects[i].getCourseId() == courseId) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+int findSubjectByName(const std::vector<Subject>& subjects,
+                      const std::string& name) {
+    for (std::size_t i = 0; i < subjects.size(); ++i) {
+        if (subjects[i].getName() == name) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+bool userExists(const UserManager& users, const std::string& account) {
+    for (const auto& user : users.getAll()) {
+        if (user->getAccount() == account) {
+            return true;
+        }
+    }
+    return false;
+}
+
+User* findUser(UserManager& users, const std::string& account) {
+    for (const auto& user : users.getAll()) {
+        if (user->getAccount() == account) {
+            return user.get();
+        }
+    }
+    return nullptr;
+}
+
+std::string batchSummary(int success, int failed) {
+    return "成功 " + std::to_string(success) + " 条，失败 " +
+           std::to_string(failed) + " 条";
+}
+
+std::string formatScore(double value) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1) << value;
+    return oss.str();
+}
+
+} // namespace
+
+AdminService::AdminService(UserManager& users,
+                           std::string dataDir,
+                           std::string backupDir)
+    : users_(users),
+      dataDir_(std::move(dataDir)),
+      backupDir_(std::move(backupDir)) {}
+
+void AdminService::requireAdmin(const User& admin) const {
+    requireRole(admin, Role::ADMIN);
+}
+
+std::vector<std::string> AdminService::listUsers(const User& admin) const {
+    requireAdmin(admin);
+
+    std::vector<std::string> result;
+    for (const auto& user : users_.getAll()) {
+        result.push_back(user->getAccount() + " | " + user->roleName() + " | " +
+                         (user->isEnabled() ? "启用" : "禁用"));
+    }
+    return result;
+}
+
+bool AdminService::addStudent(const User& admin,
+                              const std::string& studentId,
+                              const std::string& rawPassword,
+                              const std::string& name,
+                              const std::string& gender,
+                              const std::string& grade,
+                              const std::string& phone) {
+    requireAdmin(admin);
+
+    if (studentId.empty()) {
+        throw SmsException("学号不能为空");
+    }
+    if (rawPassword.empty()) {
+        throw SmsException("初始密码不能为空");
+    }
+
+    auto students = loadStudents(dataDir_);
+    if (findStudent(students, studentId) >= 0 || userExists(users_, studentId)) {
+        return false;
+    }
+
+    auto student = std::make_unique<Student>(studentId, rawPassword, studentId,
+                                             name, gender, grade, "", phone);
+    if (!users_.addUser(std::move(student))) {
+        return false;
+    }
+
+    students.push_back(StudentRecord{studentId, name, gender, grade, phone});
+    try {
+        saveStudents(dataDir_, students);
+    } catch (...) {
+        users_.deleteUser(studentId);
+        throw;
+    }
+
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员新增学生", studentId);
+    return true;
+}
+
+bool AdminService::addTeacher(const User& admin,
+                              const std::string& teacherId,
+                              const std::string& rawPassword,
+                              const std::string& name,
+                              const std::string& phone) {
+    requireAdmin(admin);
+
+    if (teacherId.empty()) {
+        throw SmsException("工号不能为空");
+    }
+    if (rawPassword.empty()) {
+        throw SmsException("初始密码不能为空");
+    }
+
+    auto teachers = loadTeachers(dataDir_);
+    if (findTeacher(teachers, teacherId) >= 0 || userExists(users_, teacherId)) {
+        return false;
+    }
+
+    auto teacher = std::make_unique<Teacher>(teacherId, rawPassword, teacherId,
+                                             name, phone, "");
+    if (!users_.addUser(std::move(teacher))) {
+        return false;
+    }
+
+    teachers.push_back(TeacherRecord{teacherId, name, phone});
+    try {
+        saveTeachers(dataDir_, teachers);
+    } catch (...) {
+        users_.deleteUser(teacherId);
+        throw;
+    }
+
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员新增教师", teacherId);
+    return true;
+}
+
+bool AdminService::addAdmin(const User& admin,
+                            const std::string& account,
+                            const std::string& rawPassword) {
+    requireAdmin(admin);
+
+    if (account.empty() || rawPassword.empty()) {
+        throw SmsException("账号和密码不能为空");
+    }
+
+    auto newAdmin = std::make_unique<Admin>(account, rawPassword);
+    if (!users_.addUser(std::move(newAdmin))) {
+        return false;
+    }
+
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员新增管理员", account);
+    return true;
+}
+
+bool AdminService::deleteUser(const User& admin, const std::string& account) {
+    requireAdmin(admin);
+
+    if (account == admin.getAccount()) {
+        throw SmsException("不能删除当前登录账号");
+    }
+    if (!users_.deleteUser(account)) {
+        return false;
+    }
+
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员删除账号", account);
+    return true;
+}
+
+bool AdminService::setEnabled(const User& admin, const std::string& account,
+                              bool enabled) {
+    requireAdmin(admin);
+
+    if (account == admin.getAccount() && !enabled) {
+        throw SmsException("不能禁用当前登录账号");
+    }
+    if (!users_.setEnabled(account, enabled)) {
+        return false;
+    }
+
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  enabled ? "管理员启用账号" : "管理员禁用账号",
+                                  account);
+    return true;
+}
+
+bool AdminService::resetPassword(const User& admin, const std::string& account,
+                                 const std::string& newRawPassword) {
+    requireAdmin(admin);
+
+    if (!users_.resetPassword(account, newRawPassword)) {
+        return false;
+    }
+
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员重置密码", account);
+    return true;
+}
+
+bool AdminService::resetAllPasswords(const User& admin,
+                                     const std::string& defaultRawPassword) {
+    requireAdmin(admin);
+
+    if (defaultRawPassword.empty()) {
+        throw SmsException("默认密码不能为空");
+    }
+
+    for (const auto& user : users_.getAll()) {
+        user->changePassword(defaultRawPassword);
+    }
+    users_.save();
+
+    LogManager::instance().record(
+        admin.getAccount(), admin.roleName(), "管理员重置全部密码",
+        "账号数 " + std::to_string(users_.getAll().size()));
+    return true;
+}
+
+std::string AdminService::batchAddStudents(const User& admin,
+                                           const std::string& path) {
+    requireAdmin(admin);
+
+    int success = 0;
+    int failed = 0;
+    for (const auto& line : FileManager::readLines(path)) {
+        if (line.empty()) {
+            continue;
+        }
+
+        const auto parts = split(line);
+        if (parts.size() != 6) {
+            ++failed;
+            continue;
+        }
+
+        try {
+            if (addStudent(admin, parts[0], parts[1], parts[2], parts[3],
+                           parts[4], parts[5])) {
+                ++success;
+            } else {
+                ++failed;
+            }
+        } catch (const SmsException&) {
+            ++failed;
+        }
+    }
+
+    const std::string summary = batchSummary(success, failed);
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "批量导入学生", path + "，" + summary);
+    return summary;
+}
+
+std::string AdminService::batchAddTeachers(const User& admin,
+                                           const std::string& path) {
+    requireAdmin(admin);
+
+    int success = 0;
+    int failed = 0;
+    for (const auto& line : FileManager::readLines(path)) {
+        if (line.empty()) {
+            continue;
+        }
+
+        const auto parts = split(line);
+        if (parts.size() != 4) {
+            ++failed;
+            continue;
+        }
+
+        try {
+            if (addTeacher(admin, parts[0], parts[1], parts[2], parts[3])) {
+                ++success;
+            } else {
+                ++failed;
+            }
+        } catch (const SmsException&) {
+            ++failed;
+        }
+    }
+
+    const std::string summary = batchSummary(success, failed);
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "批量导入教师", path + "，" + summary);
+    return summary;
+}
+
+std::string AdminService::batchSetEnabled(const User& admin,
+                                          const std::string& path,
+                                          bool enabled) {
+    requireAdmin(admin);
+
+    int success = 0;
+    int failed = 0;
+    for (const auto& account : FileManager::readLines(path)) {
+        if (account.empty()) {
+            continue;
+        }
+        if (account == admin.getAccount() && !enabled) {
+            ++failed;
+            continue;
+        }
+        if (users_.setEnabled(account, enabled)) {
+            ++success;
+        } else {
+            ++failed;
+        }
+    }
+
+    const std::string summary = batchSummary(success, failed);
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  enabled ? "批量启用账号" : "批量禁用账号",
+                                  path + "，" + summary);
+    return summary;
+}
+
+std::string AdminService::batchDeleteUsers(const User& admin,
+                                           const std::string& path) {
+    requireAdmin(admin);
+
+    int success = 0;
+    int failed = 0;
+    for (const auto& account : FileManager::readLines(path)) {
+        if (account.empty()) {
+            continue;
+        }
+        if (account == admin.getAccount()) {
+            ++failed;
+            continue;
+        }
+        if (users_.deleteUser(account)) {
+            ++success;
+        } else {
+            ++failed;
+        }
+    }
+
+    const std::string summary = batchSummary(success, failed);
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "批量删除账号（仅账号）", path + "，" + summary);
+    return summary;
+}
+
+std::vector<std::string> AdminService::listStudents(const User& admin) const {
+    requireAdmin(admin);
+
+    std::vector<std::string> result;
+    for (const auto& record : loadStudents(dataDir_)) {
+        result.push_back(record.studentId + " | " + record.name + " | " +
+                         record.gender + " | " + record.grade + " | " +
+                         record.phone);
+    }
+    return result;
+}
+
+std::vector<std::string> AdminService::listTeachers(const User& admin) const {
+    requireAdmin(admin);
+
+    std::vector<std::string> result;
+    for (const auto& record : loadTeachers(dataDir_)) {
+        result.push_back(record.teacherId + " | " + record.name + " | " +
+                         record.phone);
+    }
+    return result;
+}
+
+bool AdminService::updateStudent(const User& admin, const std::string& studentId,
+                                 const std::string& name,
+                                 const std::string& gender,
+                                 const std::string& grade,
+                                 const std::string& phone) {
+    requireAdmin(admin);
+
+    auto students = loadStudents(dataDir_);
+    const int index = findStudent(students, studentId);
+    if (index < 0) {
+        return false;
+    }
+
+    students[static_cast<std::size_t>(index)].name = name;
+    students[static_cast<std::size_t>(index)].gender = gender;
+    students[static_cast<std::size_t>(index)].grade = grade;
+    students[static_cast<std::size_t>(index)].phone = phone;
+    saveStudents(dataDir_, students);
+
+    if (User* user = findUser(users_, studentId)) {
+        if (auto* student = dynamic_cast<Student*>(user)) {
+            student->setName(name);
+            student->setGender(gender);
+            student->setGrade(grade);
+            student->setPhone(phone);
+        }
+    }
+
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员修改学生资料", studentId);
+    return true;
+}
+
+bool AdminService::deleteStudent(const User& admin,
+                                 const std::string& studentId) {
+    requireAdmin(admin);
+
+    if (studentId == admin.getAccount()) {
+        throw SmsException("不能删除当前登录账号");
+    }
+
+    bool changed = false;
+
+    auto students = loadStudents(dataDir_);
+    const int index = findStudent(students, studentId);
+    if (index >= 0) {
+        students.erase(students.begin() + index);
+        saveStudents(dataDir_, students);
+        changed = true;
+    }
+
+    auto classes = loadClasses(dataDir_);
+    bool classChanged = false;
+    for (auto& item : classes) {
+        if (item.removeStudent(studentId)) {
+            classChanged = true;
+        }
+    }
+    if (classChanged) {
+        saveClasses(dataDir_, classes);
+        changed = true;
+    }
+
+    auto scores = loadScores(dataDir_);
+    const auto newEnd = std::remove_if(
+        scores.begin(), scores.end(),
+        [&studentId](const Score& score) {
+            return score.getStudentId() == studentId;
+        });
+    if (newEnd != scores.end()) {
+        scores.erase(newEnd, scores.end());
+        saveScores(dataDir_, scores);
+        changed = true;
+    }
+
+    if (users_.deleteUser(studentId)) {
+        changed = true;
+    }
+
+    if (changed) {
+        LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                      "管理员删除学生（账号/资料/成绩/班级）",
+                                      studentId);
+    }
+    return changed;
+}
+
+bool AdminService::updateTeacher(const User& admin, const std::string& teacherId,
+                                 const std::string& name,
+                                 const std::string& phone) {
+    requireAdmin(admin);
+
+    auto teachers = loadTeachers(dataDir_);
+    const int index = findTeacher(teachers, teacherId);
+    if (index < 0) {
+        return false;
+    }
+
+    teachers[static_cast<std::size_t>(index)].name = name;
+    teachers[static_cast<std::size_t>(index)].phone = phone;
+    saveTeachers(dataDir_, teachers);
+
+    if (User* user = findUser(users_, teacherId)) {
+        if (auto* teacher = dynamic_cast<Teacher*>(user)) {
+            teacher->setName(name);
+            teacher->setPhone(phone);
+        }
+    }
+
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员修改教师资料", teacherId);
+    return true;
+}
+
+bool AdminService::deleteTeacher(const User& admin,
+                                 const std::string& teacherId) {
+    requireAdmin(admin);
+
+    if (teacherId == admin.getAccount()) {
+        throw SmsException("不能删除当前登录账号");
+    }
+
+    for (const auto& item : loadClasses(dataDir_)) {
+        if (item.getTeacherId() == teacherId) {
+            throw SmsException("该教师仍是班级班主任，请先更换班主任");
+        }
+    }
+
+    auto teachers = loadTeachers(dataDir_);
+    const int index = findTeacher(teachers, teacherId);
+    bool changed = false;
+    if (index >= 0) {
+        teachers.erase(teachers.begin() + index);
+        saveTeachers(dataDir_, teachers);
+        changed = true;
+    }
+    if (users_.deleteUser(teacherId)) {
+        changed = true;
+    }
+
+    if (changed) {
+        LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                      "管理员删除教师（账号/资料）", teacherId);
+    }
+    return changed;
+}
+
+std::vector<std::string> AdminService::listScores(
+    const User& admin, const std::string& studentId,
+    const std::string& courseId) const {
+    requireAdmin(admin);
+
+    const auto subjects = loadSubjects(dataDir_);
+    std::vector<std::string> result;
+    for (const auto& score : loadScores(dataDir_)) {
+        if (!studentId.empty() && score.getStudentId() != studentId) {
+            continue;
+        }
+        if (!courseId.empty() && score.getCourseId() != courseId) {
+            continue;
+        }
+
+        std::string label = score.getCourseId();
+        for (const auto& subject : subjects) {
+            if (subject.getCourseId() == score.getCourseId()) {
+                label += " (" + subject.getName() + ")";
+                break;
+            }
+        }
+        result.push_back(score.getStudentId() + " | " + label +
+                         " | " + formatScore(score.getValue()));
+    }
+    return result;
+}
+
+bool AdminService::setScore(const User& admin, const std::string& studentId,
+                            const std::string& courseId, double value) {
+    requireAdmin(admin);
+
+    if (courseId.empty()) {
+        throw SmsException("课程号不能为空");
+    }
+    if (findStudent(loadStudents(dataDir_), studentId) < 0) {
+        throw SmsException("学生不存在：" + studentId);
+    }
+    if (findSubjectById(loadSubjects(dataDir_), courseId) < 0) {
+        throw SmsException("课程不存在：" + courseId);
+    }
+
+    Score checked(studentId, courseId, value);   // 校验 0—100
+    auto scores = loadScores(dataDir_);
+
+    bool found = false;
+    for (auto& score : scores) {
+        if (score.getStudentId() == studentId &&
+            score.getCourseId() == courseId) {
+            score.setValue(value);
+            found = true;
+            break;
+        }
+    }
+    if (!found) {
+        scores.push_back(checked);
+    }
+    saveScores(dataDir_, scores);
+
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员录入/修改成绩",
+                                  studentId + " " + courseId);
+    return true;
+}
+
+bool AdminService::deleteScore(const User& admin, const std::string& studentId,
+                               const std::string& courseId) {
+    requireAdmin(admin);
+
+    auto scores = loadScores(dataDir_);
+    const auto newEnd = std::remove_if(
+        scores.begin(), scores.end(),
+        [&studentId, &courseId](const Score& score) {
+            return score.getStudentId() == studentId &&
+                   score.getCourseId() == courseId;
+        });
+    if (newEnd == scores.end()) {
+        return false;
+    }
+
+    scores.erase(newEnd, scores.end());
+    saveScores(dataDir_, scores);
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员删除成绩", studentId + " " + courseId);
+    return true;
+}
+
+std::vector<std::string> AdminService::listClasses(const User& admin) const {
+    requireAdmin(admin);
+
+    std::vector<std::string> result;
+    for (const auto& item : loadClasses(dataDir_)) {
+        std::string line = item.getName() + " | " + item.getTeacherId() + " |";
+        const auto& students = item.getStudents();
+        for (std::size_t i = 0; i < students.size(); ++i) {
+            line += (i == 0 ? " " : ",") + students[i];
+        }
+        result.push_back(line);
+    }
+    return result;
+}
+
+bool AdminService::addClass(const User& admin, const std::string& className,
+                            const std::string& teacherId) {
+    requireAdmin(admin);
+
+    if (className.empty()) {
+        throw SmsException("班级名不能为空");
+    }
+    if (findTeacher(loadTeachers(dataDir_), teacherId) < 0) {
+        throw SmsException("班主任不存在：" + teacherId);
+    }
+
+    auto classes = loadClasses(dataDir_);
+    if (findClass(classes, className) >= 0) {
+        return false;
+    }
+
+    classes.emplace_back(className, teacherId);
+    saveClasses(dataDir_, classes);
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员新增班级", className);
+    return true;
+}
+
+bool AdminService::deleteClass(const User& admin, const std::string& className) {
+    requireAdmin(admin);
+
+    auto classes = loadClasses(dataDir_);
+    const int index = findClass(classes, className);
+    if (index < 0) {
+        return false;
+    }
+
+    classes.erase(classes.begin() + index);
+    saveClasses(dataDir_, classes);
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员删除班级", className);
+    return true;
+}
+
+bool AdminService::setClassTeacher(const User& admin,
+                                   const std::string& className,
+                                   const std::string& teacherId) {
+    requireAdmin(admin);
+
+    if (findTeacher(loadTeachers(dataDir_), teacherId) < 0) {
+        throw SmsException("班主任不存在：" + teacherId);
+    }
+
+    auto classes = loadClasses(dataDir_);
+    const int index = findClass(classes, className);
+    if (index < 0) {
+        return false;
+    }
+
+    classes[static_cast<std::size_t>(index)].setTeacherId(teacherId);
+    saveClasses(dataDir_, classes);
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员更换班主任",
+                                  className + " -> " + teacherId);
+    return true;
+}
+
+bool AdminService::addStudentToClass(const User& admin,
+                                     const std::string& className,
+                                     const std::string& studentId) {
+    requireAdmin(admin);
+
+    if (findStudent(loadStudents(dataDir_), studentId) < 0) {
+        throw SmsException("学生不存在：" + studentId);
+    }
+
+    auto classes = loadClasses(dataDir_);
+    const int index = findClass(classes, className);
+    if (index < 0) {
+        return false;
+    }
+
+    classes[static_cast<std::size_t>(index)].addStudent(studentId);
+    saveClasses(dataDir_, classes);
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员把学生加入班级",
+                                  className + " " + studentId);
+    return true;
+}
+
+bool AdminService::removeStudentFromClass(const User& admin,
+                                          const std::string& className,
+                                          const std::string& studentId) {
+    requireAdmin(admin);
+
+    auto classes = loadClasses(dataDir_);
+    const int index = findClass(classes, className);
+    if (index < 0) {
+        return false;
+    }
+
+    if (!classes[static_cast<std::size_t>(index)].removeStudent(studentId)) {
+        return false;
+    }
+
+    saveClasses(dataDir_, classes);
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员把学生移出班级",
+                                  className + " " + studentId);
+    return true;
+}
+
+std::vector<std::string> AdminService::listSubjects(const User& admin) const {
+    requireAdmin(admin);
+
+    std::vector<std::string> result;
+    for (const auto& subject : loadSubjects(dataDir_)) {
+        result.push_back(subject.getCourseId() + " | " + subject.getName());
+    }
+    return result;
+}
+
+bool AdminService::addSubject(const User& admin, const std::string& courseId,
+                              const std::string& name) {
+    requireAdmin(admin);
+
+    if (courseId.empty() || name.empty()) {
+        throw SmsException("课程号和课程名不能为空");
+    }
+
+    auto subjects = loadSubjects(dataDir_);
+    if (findSubjectById(subjects, courseId) >= 0 ||
+        findSubjectByName(subjects, name) >= 0) {
+        return false;
+    }
+
+    subjects.emplace_back(courseId, name);
+    saveSubjects(dataDir_, subjects);
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员新增课程",
+                                  courseId + " " + name);
+    return true;
+}
+
+bool AdminService::renameSubject(const User& admin, const std::string& courseId,
+                                 const std::string& newName) {
+    requireAdmin(admin);
+
+    if (newName.empty()) {
+        throw SmsException("新课程名不能为空");
+    }
+
+    auto subjects = loadSubjects(dataDir_);
+    const int index = findSubjectById(subjects, courseId);
+    if (index < 0 || findSubjectByName(subjects, newName) >= 0) {
+        return false;
+    }
+
+    const std::string oldName = subjects[static_cast<std::size_t>(index)].getName();
+    subjects[static_cast<std::size_t>(index)].setName(newName);
+    saveSubjects(dataDir_, subjects);
+
+    // 成绩引用课程号，课程改名不影响 scores.txt
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员修改课程名",
+                                  courseId + " " + oldName + " -> " + newName);
+    return true;
+}
+
+bool AdminService::deleteSubject(const User& admin,
+                                 const std::string& courseId) {
+    requireAdmin(admin);
+
+    for (const auto& score : loadScores(dataDir_)) {
+        if (score.getCourseId() == courseId) {
+            throw SmsException("该课程已有成绩，不能删除");
+        }
+    }
+
+    auto subjects = loadSubjects(dataDir_);
+    const int index = findSubjectById(subjects, courseId);
+    if (index < 0) {
+        return false;
+    }
+
+    subjects.erase(subjects.begin() + index);
+    saveSubjects(dataDir_, subjects);
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "管理员删除课程", courseId);
+    return true;
+}
+
+std::vector<std::string> AdminService::queryLogs(const User& admin,
+                                                 const std::string& account,
+                                                 const std::string& keyword) const {
+    requireAdmin(admin);
+    return LogManager::instance().query(account, keyword);
+}
+
+bool AdminService::exportLogs(const User& admin, const std::string& path) const {
+    requireAdmin(admin);
+
+    const bool ok = LogManager::instance().exportTo(path);
+    if (ok) {
+        LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                      "导出操作日志", path);
+    }
+    return ok;
+}
+
+bool AdminService::clearLogs(const User& admin) {
+    requireAdmin(admin);
+
+    LogManager::instance().clear();
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "清空操作日志");
+    return true;
+}
+
+bool AdminService::backupAll(const User& admin) {
+    requireAdmin(admin);
+
+    int backedUp = 0;
+    for (const auto& file : kDataFiles) {
+        if (FileManager::backup(dataDir_ + "/" + file,
+                                backupDir_ + "/" + file + ".bak")) {
+            ++backedUp;
+        }
+    }
+
+    if (backedUp > 0) {
+        LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                      "备份数据",
+                                      std::to_string(backedUp) + " 个文件");
+    }
+    return backedUp > 0;
+}
+
+bool AdminService::restoreAll(const User& admin) {
+    requireAdmin(admin);
+
+    int restored = 0;
+    for (const auto& file : kDataFiles) {
+        if (FileManager::restore(backupDir_ + "/" + file + ".bak",
+                                 dataDir_ + "/" + file)) {
+            ++restored;
+        }
+    }
+
+    if (restored == 0) {
+        return false;
+    }
+
+    // 先记日志，再重新加载；加载成功后 admin 引用失效，调用方必须立即返回
+    LogManager::instance().record(admin.getAccount(), admin.roleName(),
+                                  "恢复数据",
+                                  std::to_string(restored) + " 个文件");
+    users_.load();
+    return true;
+}
+
+} // namespace sms
