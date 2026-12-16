@@ -8,6 +8,8 @@
 #include "sms/AdminMenu.h"
 #include "sms/AdminService.h"
 #include "sms/Session.h"
+#include "sms/StudentMenu.h"
+#include "sms/StudentService.h"
 #include "sms/UserManager.h"
 #include "sms/common.h"
 
@@ -22,6 +24,7 @@ int main() {
 
     UserManager users;
     AdminService adminService(users);
+    StudentService studentService(users);
     std::cout << "师生管理系统\n";
 
     if (users.getAll().empty()) {
@@ -48,6 +51,8 @@ int main() {
 
             if (user->getRole() == Role::ADMIN) {
                 runAdminMenu(adminService, *user);
+            } else if (user->getRole() == Role::STUDENT) {
+                runStudentMenu(studentService, *user);
             } else {
                 user->showMenu();
                 std::cout << "（该角色菜单由对应模块继续实现）\n";
