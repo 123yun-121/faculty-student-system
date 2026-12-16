@@ -10,6 +10,9 @@
 #include "sms/Session.h"
 #include "sms/StudentMenu.h"
 #include "sms/StudentService.h"
+#include "sms/Teacher.h"
+#include "sms/TeacherMenu.h"
+#include "sms/TeacherService.h"
 #include "sms/UserManager.h"
 #include "sms/common.h"
 
@@ -17,7 +20,6 @@ using namespace sms;
 
 int main() {
 #ifdef _WIN32
-    // 项目源码、数据文件、控制台统一使用 UTF-8
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
 #endif
@@ -25,6 +27,8 @@ int main() {
     UserManager users;
     AdminService adminService(users);
     StudentService studentService(users);
+    TeacherService teacherService;
+
     std::cout << "师生管理系统\n";
 
     if (users.getAll().empty()) {
@@ -53,9 +57,16 @@ int main() {
                 runAdminMenu(adminService, *user);
             } else if (user->getRole() == Role::STUDENT) {
                 runStudentMenu(studentService, *user);
+            } else if (user->getRole() == Role::TEACHER) {
+                auto* teacher = dynamic_cast<Teacher*>(user);
+                if (teacher == nullptr) {
+                    throw SmsException("教师对象类型错误");
+                }
+
+                runTeacherMenu(teacherService, *teacher);
             } else {
                 user->showMenu();
-                std::cout << "（该角色菜单由对应模块继续实现）\n";
+                std::cout << "（未知角色）\n";
             }
         } catch (const SmsException& e) {
             std::cout << "登录失败：" << e.what() << "\n";
