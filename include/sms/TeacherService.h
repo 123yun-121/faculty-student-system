@@ -54,6 +54,9 @@ public:
                      const std::string& field,
                      const std::string& newValue);
 
+    // 教师修改自己的登录密码
+    void changePassword(Teacher& teacher, const std::string& newRawPassword);
+
     std::string getCourseName(const std::string& courseId) const;
 
     std::vector<StudentTotalRank> getTotalRank(

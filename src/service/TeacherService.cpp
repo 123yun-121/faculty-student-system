@@ -5,6 +5,7 @@
 #include <map>
 #include <sstream>
 #include <utility>
+#include <vector>
 
 #include "sms/ClassInfo.h"
 #include "sms/FileManager.h"
@@ -316,6 +317,7 @@ bool TeacherService::exportClassData(const Teacher& teacher,
         teacher.getAccount(), teacher.roleName(), "导出班级数据", outPath);
     return true;
 }
+
 // 模糊检索本班学生：关键字匹配学号或姓名
 std::vector<StudentRecord> TeacherService::searchStudents(
     const Teacher& teacher, const std::string& keyword) const {
@@ -379,4 +381,34 @@ void TeacherService::editStudent(const Teacher& teacher,
         teacher.getAccount(), teacher.roleName(), "编辑学生信息",
         studentId + "|" + field + "|" + newValue);
 }
+
+// 教师修改自己的登录密码
+void TeacherService::changePassword(Teacher& teacher,
+                                    const std::string& newRawPassword) {
+    requireRole(teacher, Role::TEACHER);
+
+    // User::changePassword 会更新内存中的密码哈希，并自动写日志
+    teacher.changePassword(newRawPassword);
+
+    // 回写 users.txt：只替换当前教师所在行，其他账号保持不变
+    auto lines = FileManager::readLines(path("users.txt"));
+    std::vector<std::string> out;
+    out.reserve(lines.size());
+
+    for (const auto& line : lines) {
+        auto pos = line.find('|');
+        std::string account = (pos == std::string::npos)
+                                  ? line
+                                  : line.substr(0, pos);
+
+        if (account == teacher.getAccount()) {
+            out.push_back(teacher.serialize());
+        } else {
+            out.push_back(line);
+        }
+    }
+
+    FileManager::writeLines(path("users.txt"), out);
+}
+
 } // namespace sms
