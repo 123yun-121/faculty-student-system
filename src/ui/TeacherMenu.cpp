@@ -18,11 +18,16 @@ void runTeacherMenu(TeacherService& service, const Teacher& teacher) {
         std::cout << "\n--- 教师菜单 ---\n"
                   << "1 查看所辖班级学生\n"
                   << "2 录入/修改成绩\n"
+                  << "3 总分/平均分排名\n"
+                  << "4 单科排名\n"
+                  << "5 班级统计\n"
+                  << "6 导出班级数据\n"
                   << "0 退出登录\n"
                   << "请选择：";
 
         int op = -1;
         if (!(std::cin >> op)) {
+            // 输入非法时清理输入流，避免死循环
             std::cin.clear();
             std::cin.ignore(10000, '\n');
             break;
@@ -34,6 +39,7 @@ void runTeacherMenu(TeacherService& service, const Teacher& teacher) {
 
         try {
             if (op == 1) {
+                // 查看所辖班级学生列表
                 auto students = service.listStudents(teacher);
                 std::cout << "学号 | 姓名 | 性别 | 年级 | 电话\n";
                 for (const auto& s : students) {
@@ -44,16 +50,77 @@ void runTeacherMenu(TeacherService& service, const Teacher& teacher) {
                               << s.phone << "\n";
                 }
             } else if (op == 2) {
+                // 录入/修改成绩：由 TeacherService 内部校验 0-100
                 std::string sid, cid;
                 double val;
                 std::cout << "学号 课程号 分数：";
                 std::cin >> sid >> cid >> val;
                 service.inputScore(teacher, sid, cid, val);
                 std::cout << "成绩已保存\n";
+            } else if (op == 3) {
+                // 总分/平均分排名，支持升序/降序
+                int order = 1;
+                std::cout << "排序方式（1 降序，0 升序）：";
+                std::cin >> order;
+                bool ascending = (order == 0);
+
+                auto ranks = service.getTotalRank(teacher, ascending);
+                std::cout << "名次 | 学号 | 姓名 | 总分 | 平均分\n";
+                int rank = 1;
+                for (const auto& r : ranks) {
+                    std::cout << rank++ << " | "
+                              << r.studentId << " | "
+                              << r.name << " | "
+                              << r.total << " | "
+                              << r.avg << "\n";
+                }
+            } else if (op == 4) {
+                // 单科排名
+                std::string cid;
+                int order = 1;
+                std::cout << "课程号：";
+                std::cin >> cid;
+                std::cout << "排序方式（1 降序，0 升序）：";
+                std::cin >> order;
+                bool ascending = (order == 0);
+
+                auto ranks = service.getCourseRank(teacher, cid, ascending);
+                std::cout << "单科排名（"
+                          << service.getCourseName(cid) << "）：\n";
+                std::cout << "名次 | 学号 | 分数\n";
+                int rank = 1;
+                for (const auto& r : ranks) {
+                    std::cout << rank++ << " | "
+                              << r.first << " | "
+                              << r.second << "\n";
+                }
+            } else if (op == 5) {
+                // 班级各科统计
+                auto stats = service.getClassStats(teacher);
+                std::cout << "课程号 | 课程名 | 人数 | 平均分 | 最高分 | 最低分 | 及格 | 不及格 | 及格率\n";
+                for (const auto& st : stats) {
+                    std::cout << st.courseId << " | "
+                              << st.courseName << " | "
+                              << st.count << " | "
+                              << st.avg << " | "
+                              << st.maxScore << " | "
+                              << st.minScore << " | "
+                              << st.passCount << " | "
+                              << st.failCount << " | "
+                              << st.passRate << "%\n";
+                }
+            } else if (op == 6) {
+                // 导出班级数据到 TXT
+                std::string outPath;
+                std::cout << "导出路径（例如 export/class_report.txt）：";
+                std::cin >> outPath;
+                service.exportClassData(teacher, outPath);
+                std::cout << "导出成功：" << outPath << "\n";
             } else {
                 std::cout << "无效选项\n";
             }
         } catch (const SmsException& e) {
+            // 业务异常：提示后继续留在教师菜单
             std::cout << "操作失败：" << e.what() << "\n";
         }
     }
