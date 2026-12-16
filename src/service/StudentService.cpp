@@ -10,6 +10,7 @@
 
 #include "sms/ClassInfo.h"
 #include "sms/FileManager.h"
+#include "sms/GradeRule.h"
 #include "sms/LogManager.h"
 #include "sms/Score.h"
 #include "sms/Student.h"
@@ -28,6 +29,37 @@ std::string formatScore(double value) {
     return oss.str();
 }
 
+// 显示宽度：UTF-8 中文按 2 列、ASCII 按 1 列，用于导出报表的列对齐
+std::size_t displayWidth(const std::string& s) {
+    std::size_t width = 0;
+    for (std::size_t i = 0; i < s.size(); ) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) {                    // ASCII
+            ++width;
+            ++i;
+        } else if ((c & 0xE0) == 0xC0) {   // 2 字节 UTF-8
+            width += 2;
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0) {   // 3 字节 UTF-8（中文）
+            width += 2;
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0) {   // 4 字节 UTF-8
+            width += 2;
+            i += 4;
+        } else {
+            ++width;
+            ++i;
+        }
+    }
+    return width;
+}
+
+// 右补空格到目标显示宽度（列对齐用）
+std::string padCell(const std::string& s, std::size_t targetWidth) {
+    const std::size_t w = displayWidth(s);
+    return w >= targetWidth ? s : s + std::string(targetWidth - w, ' ');
+}
+
 // 课程号 -> 课程名；查不到就原样返回课程号
 std::string courseName(const std::vector<Subject>& subjects,
                        const std::string& courseId) {
@@ -37,38 +69,6 @@ std::string courseName(const std::vector<Subject>& subjects,
         }
     }
     return courseId;
-}
-
-// 绩点换算：按组长 2026-12-16 确认的四段制
-// 90-100→4.0，80-89→3.0，70-79→2.0，60-69→1.0，<60→0
-double toGpa(double score) {
-    if (score >= 90) return 4.0;
-    if (score >= 80) return 3.0;
-    if (score >= 70) return 2.0;
-    if (score >= 60) return 1.0;
-    return 0.0;
-}
-
-// 标准竞赛排名：分数高者靠前，同分同名次（1,2,2,4）
-std::vector<int> rankOf(const std::vector<double>& values) {
-    std::vector<std::size_t> order(values.size());
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        order[i] = i;
-    }
-    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-        return values[a] > values[b];
-    });
-
-    std::vector<int> result(values.size(), 0);
-    for (std::size_t pos = 0; pos < order.size(); ++pos) {
-        std::size_t cur = order[pos];
-        if (pos > 0 && values[cur] == values[order[pos - 1]]) {
-            result[cur] = result[order[pos - 1]];   // 并列
-        } else {
-            result[cur] = static_cast<int>(pos) + 1;
-        }
-    }
-    return result;
 }
 
 // 班级成员学号（含本人），按组长要求以学号升序排列；未分班时只含自己
@@ -101,7 +101,7 @@ ScoreSummary summarize(const std::vector<Score>& scores,
             continue;
         }
         s.total += sc.getValue();
-        s.avgGpa += toGpa(sc.getValue());
+        s.avgGpa += GradeRule::toGpa(sc.getValue());
         ++s.count;
     }
     if (s.count > 0) {
@@ -126,8 +126,8 @@ std::vector<RankPair> classRanks(const std::vector<Score>& scores,
         totals.push_back(s.total);
         averages.push_back(s.average);
     }
-    const std::vector<int> totalRank = rankOf(totals);
-    const std::vector<int> avgRank = rankOf(averages);
+    const std::vector<int> totalRank = GradeRule::rankOf(totals);
+    const std::vector<int> avgRank = GradeRule::rankOf(averages);
     std::vector<RankPair> result;
     for (std::size_t i = 0; i < classmates.size(); ++i) {
         result.push_back({totalRank[i], avgRank[i]});
@@ -288,7 +288,7 @@ std::vector<std::string> StudentService::getRank(const User& student) const {
             }
             values.push_back(value);
         }
-        const std::vector<int> ranks = rankOf(values);
+        const std::vector<int> ranks = GradeRule::rankOf(values);
         result.push_back(subject.getName() + " : 第 " + std::to_string(ranks[self]) +
                          " 名 / " + formatScore(values[self]) + " 分");
     }
@@ -329,8 +329,8 @@ std::string StudentService::exportReport(const User& student,
     }
 
     // 班级名次（按组长 12-16 确认：班级内、同分并列）
+    // 组长 12-16 追加意见：单科导出时汇总行排名须按该科算，不能沿用全科名次
     const std::vector<std::string> classmates = classmatesOf(classes, sid);
-    const std::vector<RankPair> ranks = classRanks(scores, classmates);
     std::size_t self = 0;
     for (std::size_t i = 0; i < classmates.size(); ++i) {
         if (classmates[i] == sid) {
@@ -339,11 +339,32 @@ std::string StudentService::exportReport(const User& student,
         }
     }
 
-    std::vector<std::string> lines;
-    lines.push_back("个人成绩报表");
-    lines.push_back("==============================");
-    // 组长 12-16 确认的字段顺序（TXT，按学号顺序）
-    lines.push_back("学号|姓名|班级|课程号|课程名|分数|绩点");
+    int rankTotal = 1;
+    int rankAverage = 1;
+    if (courseId.empty()) {
+        // 全科导出：总分 / 平均分名次
+        const std::vector<RankPair> ranks = classRanks(scores, classmates);
+        rankTotal = ranks[self].total;
+        rankAverage = ranks[self].average;
+    } else {
+        // 单科导出：只比较同学们这一科的成绩，缺考按 0 计
+        // 单科仅一门，总分名次与平均分名次相同，均为该科名次
+        std::vector<double> values;
+        values.reserve(classmates.size());
+        for (const auto& mate : classmates) {
+            double value = 0.0;
+            for (const auto& sc : scores) {
+                if (sc.getStudentId() == mate && sc.getCourseId() == courseId) {
+                    value = sc.getValue();
+                    break;
+                }
+            }
+            values.push_back(value);
+        }
+        const std::vector<int> one = GradeRule::rankOf(values);
+        rankTotal = one[self];
+        rankAverage = one[self];
+    }
 
     // 按课程号升序输出，保证顺序稳定（组长要求按学号顺序，这里同一学号按课程号排序）
     std::vector<Score> mine;
@@ -360,26 +381,67 @@ std::string StudentService::exportReport(const User& student,
         return a.getCourseId() < b.getCourseId();
     });
 
+    // 把一组二维单元格渲染为带完整竖线边框的表格。
+    // 标题行与数据行共用同一套列宽；每一列都写成 " 内容 |"，
+    // 行首再补一个 |，这样同一列左右两侧的竖线落在同一竖直线上。
+    auto renderTable = [](const std::vector<std::vector<std::string>>& data,
+                          char border) {
+        const std::size_t cols = data.empty() ? 0 : data[0].size();
+        std::vector<std::size_t> widths(cols, 0);
+        for (const auto& row : data) {
+            for (std::size_t c = 0; c < cols; ++c) {
+                widths[c] = std::max(widths[c], displayWidth(row[c]));
+            }
+        }
+        // 表格总宽度（按显示宽度）：首竖线 + 每列(空格+内容+空格+竖线)
+        std::size_t total = 1;
+        for (std::size_t c = 0; c < cols; ++c) {
+            total += widths[c] + 3;
+        }
+        std::vector<std::string> out;
+        out.push_back(std::string(total, border));
+        for (const auto& row : data) {
+            std::string line = "|";
+            for (std::size_t c = 0; c < cols; ++c) {
+                line += " " + padCell(row[c], widths[c]) + " |";
+            }
+            out.push_back(line);
+        }
+        out.push_back(std::string(total, border));
+        return out;
+    };
+
     double total = 0.0;
     double gpaSum = 0.0;
+    // 组长 12-16 确认字段顺序：学号|姓名|班级|课程号|课程名|分数|绩点
+    std::vector<std::vector<std::string>> detail;
+    detail.push_back({"学号", "姓名", "班级", "课程号", "课程名", "分数", "绩点"});
     for (const auto& sc : mine) {
-        const double gpa = toGpa(sc.getValue());
-        lines.push_back(sid + "|" + name + "|" + className + "|" +
-                        sc.getCourseId() + "|" +
-                        courseName(subjects, sc.getCourseId()) + "|" +
-                        formatScore(sc.getValue()) + "|" + formatScore(gpa));
+        const double gpa = GradeRule::toGpa(sc.getValue());
+        detail.push_back({sid, name, className, sc.getCourseId(),
+                          courseName(subjects, sc.getCourseId()),
+                          formatScore(sc.getValue()), formatScore(gpa)});
         total += sc.getValue();
         gpaSum += gpa;
     }
+
     const int count = static_cast<int>(mine.size());
     const double average = count ? total / count : 0.0;
     const double avgGpa = count ? gpaSum / count : 0.0;
-    lines.push_back("------------------------------");
-    // 组长 12-16 确认的汇总行：总分|平均分|平均绩点|班级总分排名|班级平均分排名
-    lines.push_back("总分|平均分|平均绩点|班级总分排名|班级平均分排名");
-    lines.push_back(formatScore(total) + "|" + formatScore(average) + "|" +
-                    formatScore(avgGpa) + "|" + std::to_string(ranks[self].total) +
-                    "|" + std::to_string(ranks[self].average));
+    // 汇总行：总分|平均分|平均绩点|班级总分排名|班级平均分排名
+    std::vector<std::vector<std::string>> summary;
+    summary.push_back({"总分", "平均分", "平均绩点", "班级总分排名", "班级平均分排名"});
+    summary.push_back({formatScore(total), formatScore(average), formatScore(avgGpa),
+                       std::to_string(rankTotal), std::to_string(rankAverage)});
+
+    std::vector<std::string> lines;
+    lines.push_back("个人成绩报表");
+    for (const auto& line : renderTable(detail, '=')) {
+        lines.push_back(line);
+    }
+    for (const auto& line : renderTable(summary, '-')) {
+        lines.push_back(line);
+    }
 
     std::filesystem::create_directories(exportDir_);
     const std::string file = exportDir_ + "/report_" + sid +
