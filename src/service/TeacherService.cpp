@@ -1,6 +1,7 @@
 #include "sms/TeacherService.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <iomanip>
 #include <map>
 #include <sstream>
@@ -9,6 +10,7 @@
 
 #include "sms/ClassInfo.h"
 #include "sms/FileManager.h"
+#include "sms/GradeRule.h"
 #include "sms/LogManager.h"
 #include "sms/Score.h"
 #include "sms/Subject.h"
@@ -23,40 +25,48 @@ std::string TeacherService::path(const std::string& file) const {
     return dataDir_ + "/" + file;
 }
 
-// 通过 classes.txt 查找 teacherId 等于当前账号的班级
-std::string TeacherService::findManagedClass(const Teacher& teacher) const {
+std::vector<std::string> TeacherService::listManagedClasses(
+    const Teacher& teacher) const {
+    requireRole(teacher, Role::TEACHER);
+
     auto classes = FileManager::loadAll<ClassInfo>(path("classes.txt"));
+    std::vector<std::string> names;
 
     for (const auto& c : classes) {
-        // users.txt 的账号与 classes.txt 的 teacherId 对应
         if (c.getTeacherId() == teacher.getAccount()) {
-            return c.getName();
+            names.push_back(c.getName());
         }
     }
 
-    throw SmsException("找不到教师 " + teacher.getAccount() + " 所辖的班级");
+    if (names.empty()) {
+        throw SmsException("找不到教师 " + teacher.getAccount() + " 所辖的班级");
+    }
+    return names;
 }
 
-// 先找到所辖班级，再按班级学生学号过滤 students.txt
+std::string TeacherService::findManagedClass(const Teacher& teacher) const {
+    auto names = listManagedClasses(teacher);
+    return names.front();
+}
+
 std::vector<StudentRecord> TeacherService::listStudents(
     const Teacher& teacher) const {
     requireRole(teacher, Role::TEACHER);
 
-    std::string className = findManagedClass(teacher);
+    // 支持教师管理多个班级：合并所有匹配班级的学生学号
     auto classes = FileManager::loadAll<ClassInfo>(path("classes.txt"));
+    std::vector<std::string> ids;
 
-    const ClassInfo* target = nullptr;
     for (const auto& c : classes) {
-        if (c.getName() == className) {
-            target = &c;
-            break;
-        }
-    }
-    if (target == nullptr) {
-        throw SmsException("班级不存在: " + className);
+        if (c.getTeacherId() != teacher.getAccount()) continue;
+
+        const auto& list = c.getStudents();
+        ids.insert(ids.end(), list.begin(), list.end());
     }
 
-    const auto& ids = target->getStudents();
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+
     auto allStudents = FileManager::loadAll<StudentRecord>(path("students.txt"));
 
     std::vector<StudentRecord> result;
@@ -77,22 +87,31 @@ bool TeacherService::isStudentInManagedClass(
     return false;
 }
 
+bool TeacherService::courseExists(const std::string& courseId) const {
+    auto subjects = FileManager::loadAll<Subject>(path("subjects.txt"));
+    for (const auto& sub : subjects) {
+        if (sub.getCourseId() == courseId) return true;
+    }
+    return false;
+}
+
 void TeacherService::inputScore(const Teacher& teacher,
                                 const std::string& studentId,
                                 const std::string& courseId,
                                 double value) {
-    // 1. 权限检查
     requireRole(teacher, Role::TEACHER);
 
-    // 2. 只能操作自己所辖班级的学生
     if (!isStudentInManagedClass(teacher, studentId)) {
         throw SmsException("该学生不在你所辖班级");
     }
 
-    // 3. Score 内部校验 0-100，越界抛 SmsException
+    // 新增：单条录入也必须校验课程号存在
+    if (!courseExists(courseId)) {
+        throw SmsException("课程号不存在: " + courseId);
+    }
+
     Score newScore(studentId, courseId, value);
 
-    // 4. 读取已有成绩：存在则修改，不存在则新增
     auto scores = FileManager::loadAll<Score>(path("scores.txt"));
     bool found = false;
 
@@ -107,7 +126,6 @@ void TeacherService::inputScore(const Teacher& teacher,
         scores.push_back(newScore);
     }
 
-    // 5. 重新序列化并写回 scores.txt
     std::vector<std::string> lines;
     lines.reserve(scores.size());
     for (const auto& s : scores) {
@@ -115,13 +133,11 @@ void TeacherService::inputScore(const Teacher& teacher,
     }
     FileManager::writeLines(path("scores.txt"), lines);
 
-    // 6. 记录操作日志
     LogManager::instance().record(
         teacher.getAccount(), teacher.roleName(), "录入/修改成绩",
         studentId + "|" + courseId + "|" + std::to_string(value));
 }
 
-// 课程号 -> 课程名；找不到时返回课程号兜底
 std::string TeacherService::getCourseName(const std::string& courseId) const {
     auto subjects = FileManager::loadAll<Subject>(path("subjects.txt"));
     for (const auto& sub : subjects) {
@@ -132,7 +148,6 @@ std::string TeacherService::getCourseName(const std::string& courseId) const {
     return courseId;
 }
 
-// 总分/平均分排名
 std::vector<StudentTotalRank> TeacherService::getTotalRank(
     const Teacher& teacher, bool ascending) const {
     requireRole(teacher, Role::TEACHER);
@@ -150,7 +165,7 @@ std::vector<StudentTotalRank> TeacherService::getTotalRank(
 
     for (const auto& sc : scores) {
         auto it = table.find(sc.getStudentId());
-        if (it == table.end()) continue; // 非本班学生忽略
+        if (it == table.end()) continue;
 
         it->second.total += sc.getValue();
         it->second.count += 1;
@@ -163,7 +178,7 @@ std::vector<StudentTotalRank> TeacherService::getTotalRank(
         result.push_back(item);
     }
 
-    std::sort(result.begin(), result.end(),
+    std::stable_sort(result.begin(), result.end(),
               [ascending](const StudentTotalRank& a, const StudentTotalRank& b) {
                   if (a.total != b.total) {
                       return ascending ? a.total < b.total : a.total > b.total;
@@ -171,137 +186,219 @@ std::vector<StudentTotalRank> TeacherService::getTotalRank(
                   return a.studentId < b.studentId;
               });
 
+    // 统一使用 GradeRule：同分并列 1,2,2,4
+    std::vector<double> values;
+    values.reserve(result.size());
+    for (const auto& r : result) {
+        values.push_back(ascending ? -r.total : r.total);
+    }
+
+    auto ranks = GradeRule::rankOf(values);
+    for (size_t i = 0; i < result.size(); ++i) {
+        result[i].rank = ranks[i];
+    }
+
     return result;
 }
 
-// 单科排名
-std::vector<std::pair<std::string, double>> TeacherService::getCourseRank(
+std::vector<CourseRankItem> TeacherService::getCourseRank(
     const Teacher& teacher,
     const std::string& courseId,
     bool ascending) const {
     requireRole(teacher, Role::TEACHER);
 
-    // 验证课程号是否存在
-    auto subjects = FileManager::loadAll<Subject>(path("subjects.txt"));
-    bool courseExists = false;
-    for (const auto& sub : subjects) {
-        if (sub.getCourseId() == courseId) {
-            courseExists = true;
-            break;
-        }
-    }
-    if (!courseExists) {
+    if (!courseExists(courseId)) {
         throw SmsException("课程号不存在: " + courseId);
     }
 
     auto students = listStudents(teacher);
     auto scores = FileManager::loadAll<Score>(path("scores.txt"));
 
-    std::vector<std::string> ids;
-    for (const auto& s : students) ids.push_back(s.studentId);
-
-    std::vector<std::pair<std::string, double>> result;
+    std::map<std::string, double> scoreMap;
     for (const auto& sc : scores) {
-        if (sc.getCourseId() != courseId) continue;
-        if (std::find(ids.begin(), ids.end(), sc.getStudentId()) == ids.end()) {
-            continue; // 非本班忽略
+        if (sc.getCourseId() == courseId) {
+            scoreMap[sc.getStudentId()] = sc.getValue();
         }
-        result.push_back({sc.getStudentId(), sc.getValue()});
     }
 
-    std::sort(result.begin(), result.end(),
-              [ascending](const std::pair<std::string, double>& a,
-                          const std::pair<std::string, double>& b) {
-                  if (a.second != b.second) {
-                      return ascending ? a.second < b.second : a.second > b.second;
+    // 本班全员参与排名；没有成绩的学生按 0 分
+    std::vector<CourseRankItem> result;
+    for (const auto& s : students) {
+        CourseRankItem item;
+        item.studentId = s.studentId;
+        item.name = s.name;
+
+        auto it = scoreMap.find(s.studentId);
+        item.score = (it == scoreMap.end()) ? 0.0 : it->second;
+
+        result.push_back(item);
+    }
+
+    std::stable_sort(result.begin(), result.end(),
+              [ascending](const CourseRankItem& a, const CourseRankItem& b) {
+                  if (a.score != b.score) {
+                      return ascending ? a.score < b.score : a.score > b.score;
                   }
-                  return a.first < b.first;
+                  return a.studentId < b.studentId;
               });
+
+    std::vector<double> values;
+    values.reserve(result.size());
+    for (const auto& r : result) {
+        values.push_back(ascending ? -r.score : r.score);
+    }
+
+    auto ranks = GradeRule::rankOf(values);
+    for (size_t i = 0; i < result.size(); ++i) {
+        result[i].rank = ranks[i];
+    }
 
     return result;
 }
 
-// 班级统计：按课程号分组
 std::vector<CourseStat> TeacherService::getClassStats(
     const Teacher& teacher) const {
     requireRole(teacher, Role::TEACHER);
 
     auto students = listStudents(teacher);
-    std::vector<std::string> ids;
-    for (const auto& s : students) ids.push_back(s.studentId);
-
+    auto subjects = FileManager::loadAll<Subject>(path("subjects.txt"));
     auto scores = FileManager::loadAll<Score>(path("scores.txt"));
 
-    std::map<std::string, std::vector<double>> byCourse;
+    std::map<std::pair<std::string, std::string>, double> scoreMap;
     for (const auto& sc : scores) {
-        if (std::find(ids.begin(), ids.end(), sc.getStudentId()) == ids.end()) {
-            continue;
-        }
-        byCourse[sc.getCourseId()].push_back(sc.getValue());
+        scoreMap[{sc.getStudentId(), sc.getCourseId()}] = sc.getValue();
     }
 
+    // 统计口径：本班全员参与，缺考/未录入按 0 分
     std::vector<CourseStat> result;
-    for (const auto& kv : byCourse) {
+    for (const auto& sub : subjects) {
         CourseStat st;
-        st.courseId = kv.first;
-        st.courseName = getCourseName(kv.first);
-        st.count = static_cast<int>(kv.second.size());
+        st.courseId = sub.getCourseId();
+        st.courseName = sub.getName();
+        st.count = static_cast<int>(students.size());
+
+        if (st.count == 0) {
+            result.push_back(st);
+            continue;
+        }
 
         double sum = 0.0;
-        st.maxScore = kv.second.front();
-        st.minScore = kv.second.front();
+        st.maxScore = 0.0;
+        st.minScore = 100.0;
 
-        for (double v : kv.second) {
+        for (const auto& s : students) {
+            double v = 0.0;
+            auto it = scoreMap.find({s.studentId, st.courseId});
+            if (it != scoreMap.end()) v = it->second;
+
             sum += v;
             st.maxScore = std::max(st.maxScore, v);
             st.minScore = std::min(st.minScore, v);
+
             if (v >= 60.0) st.passCount++;
             else st.failCount++;
         }
 
-        st.avg = st.count > 0 ? sum / st.count : 0.0;
-        st.passRate = st.count > 0 ? 100.0 * st.passCount / st.count : 0.0;
+        st.avg = sum / st.count;
+        st.passRate = 100.0 * st.passCount / st.count;
         result.push_back(st);
     }
 
     return result;
 }
 
-// 导出班级数据到 TXT
 bool TeacherService::exportClassData(const Teacher& teacher,
                                      const std::string& outPath) const {
     requireRole(teacher, Role::TEACHER);
 
-    std::ostringstream out;
-    out << "班级: " << findManagedClass(teacher) << "\n";
-    out << "===== 学生信息 =====\n";
+    // 检查导出目录是否存在，给出明确提示
+    std::filesystem::path p(outPath);
+    if (p.has_parent_path()) {
+        std::error_code ec;
+        if (!std::filesystem::exists(p.parent_path(), ec)) {
+            throw SmsException("导出目录不存在: " + p.parent_path().string());
+        }
+    }
+
+    auto classNames = listManagedClasses(teacher);
+    std::string classText;
+    for (size_t i = 0; i < classNames.size(); ++i) {
+        if (i > 0) classText += ", ";
+        classText += classNames[i];
+    }
 
     auto students = listStudents(teacher);
+    auto subjects = FileManager::loadAll<Subject>(path("subjects.txt"));
+    auto scores = FileManager::loadAll<Score>(path("scores.txt"));
+
+    std::map<std::pair<std::string, std::string>, double> scoreMap;
+    for (const auto& sc : scores) {
+        scoreMap[{sc.getStudentId(), sc.getCourseId()}] = sc.getValue();
+    }
+
+    std::ostringstream out;
+    out << "班级: " << classText << "\n";
+
+    out << "===== 学生信息 =====\n";
     for (const auto& s : students) {
-        out << s.studentId << "|" << s.name << "|" << s.gender
-            << "|" << s.grade << "|" << s.phone << "\n";
+        out << "学号: " << s.studentId << "\n"
+            << "姓名: " << s.name << "\n"
+            << "性别: " << s.gender << "\n"
+            << "年级: " << s.grade << "\n"
+            << "电话: " << s.phone << "\n\n";
     }
 
-    out << "\n===== 总分/平均分排名 =====\n";
+    out << "===== 全科成绩单（缺考按0分计） =====\n";
+    for (const auto& s : students) {
+        out << "学号: " << s.studentId << " 姓名: " << s.name << "\n";
+        for (const auto& sub : subjects) {
+            double v = 0.0;
+            auto it = scoreMap.find({s.studentId, sub.getCourseId()});
+            if (it != scoreMap.end()) v = it->second;
+
+            out << "  " << sub.getCourseId() << " "
+                << sub.getName() << ": "
+                << std::fixed << std::setprecision(2) << v << "\n";
+        }
+        out << "\n";
+    }
+
+    out << "===== 总分/平均分排名 =====\n";
     auto ranks = getTotalRank(teacher, false);
-    int rank = 1;
     for (const auto& r : ranks) {
-        out << rank++ << "|" << r.studentId << "|" << r.name
-            << "|总分=" << std::fixed << std::setprecision(2) << r.total
-            << "|平均分=" << r.avg << "\n";
+        out << "名次: " << r.rank
+            << " 学号: " << r.studentId
+            << " 姓名: " << r.name
+            << " 总分: " << std::fixed << std::setprecision(2) << r.total
+            << " 平均分: " << r.avg << "\n";
     }
 
-    out << "\n===== 班级统计 =====\n";
+    out << "\n===== 单科排名表 =====\n";
+    for (const auto& sub : subjects) {
+        out << "课程: " << sub.getCourseId() << " " << sub.getName() << "\n";
+        auto courseRanks = getCourseRank(teacher, sub.getCourseId(), false);
+        for (const auto& r : courseRanks) {
+            out << "  名次: " << r.rank
+                << " 学号: " << r.studentId
+                << " 姓名: " << r.name
+                << " 分数: " << std::fixed << std::setprecision(2) << r.score
+                << "\n";
+        }
+        out << "\n";
+    }
+
+    out << "===== 班级统计（缺考按0分计） =====\n";
     auto stats = getClassStats(teacher);
     for (const auto& st : stats) {
-        out << st.courseId << "|" << st.courseName
-            << "|人数=" << st.count
-            << "|平均分=" << st.avg
-            << "|最高分=" << st.maxScore
-            << "|最低分=" << st.minScore
-            << "|及格=" << st.passCount
-            << "|不及格=" << st.failCount
-            << "|及格率=" << st.passRate << "%\n";
+        out << "课程号: " << st.courseId
+            << " 课程名: " << st.courseName
+            << " 人数: " << st.count
+            << " 平均分: " << std::fixed << std::setprecision(2) << st.avg
+            << " 最高分: " << st.maxScore
+            << " 最低分: " << st.minScore
+            << " 及格: " << st.passCount
+            << " 不及格: " << st.failCount
+            << " 及格率: " << st.passRate << "%\n";
     }
 
     std::vector<std::string> lines;
@@ -318,7 +415,6 @@ bool TeacherService::exportClassData(const Teacher& teacher,
     return true;
 }
 
-// 模糊检索本班学生：关键字匹配学号或姓名
 std::vector<StudentRecord> TeacherService::searchStudents(
     const Teacher& teacher, const std::string& keyword) const {
     requireRole(teacher, Role::TEACHER);
@@ -335,7 +431,6 @@ std::vector<StudentRecord> TeacherService::searchStudents(
     return result;
 }
 
-// 编辑本班学生信息
 void TeacherService::editStudent(const Teacher& teacher,
                                  const std::string& studentId,
                                  const std::string& field,
@@ -382,15 +477,12 @@ void TeacherService::editStudent(const Teacher& teacher,
         studentId + "|" + field + "|" + newValue);
 }
 
-// 教师修改自己的登录密码
 void TeacherService::changePassword(Teacher& teacher,
                                     const std::string& newRawPassword) {
     requireRole(teacher, Role::TEACHER);
 
-    // User::changePassword 会更新内存中的密码哈希，并自动写日志
     teacher.changePassword(newRawPassword);
 
-    // 回写 users.txt：只替换当前教师所在行，其他账号保持不变
     auto lines = FileManager::readLines(path("users.txt"));
     std::vector<std::string> out;
     out.reserve(lines.size());
@@ -409,6 +501,9 @@ void TeacherService::changePassword(Teacher& teacher,
     }
 
     FileManager::writeLines(path("users.txt"), out);
+
+    LogManager::instance().record(
+        teacher.getAccount(), teacher.roleName(), "修改密码", "");
 }
 
 } // namespace sms

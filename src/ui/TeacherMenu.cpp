@@ -2,6 +2,7 @@
 
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include "sms/ImportService.h"
 #include "sms/LogManager.h"
@@ -9,12 +10,57 @@
 
 namespace sms {
 
+namespace {
+
+// 读取整数：输入非数字时提示重输，不直接退出
+int readInt(const std::string& prompt) {
+    while (true) {
+        std::cout << prompt;
+        int value;
+        if (std::cin >> value) {
+            std::cin.ignore(10000, '\n');
+            return value;
+        }
+
+        if (std::cin.eof()) return 0;
+
+        std::cin.clear();
+        std::cin.ignore(10000, '\n');
+        std::cout << "输入无效，请输入数字\n";
+    }
+}
+
+// 读取浮点数：输入非数字时提示重输
+double readDouble(const std::string& prompt) {
+    while (true) {
+        std::cout << prompt;
+        double value;
+        if (std::cin >> value) {
+            std::cin.ignore(10000, '\n');
+            return value;
+        }
+
+        if (std::cin.eof()) return 0.0;
+
+        std::cin.clear();
+        std::cin.ignore(10000, '\n');
+        std::cout << "输入无效，请输入数字\n";
+    }
+}
+
+} // namespace
+
 void runTeacherMenu(TeacherService& service, Teacher& teacher) {
-    // 找到所辖班级用于顶部提示
-    std::string managedClass = service.findManagedClass(teacher);
+    // 支持多班级：顶部显示全部所辖班级
+    auto classNames = service.listManagedClasses(teacher);
+    std::string classText;
+    for (size_t i = 0; i < classNames.size(); ++i) {
+        if (i > 0) classText += ", ";
+        classText += classNames[i];
+    }
 
     std::cout << "\n教师：" << teacher.getAccount()
-              << "，所辖班级：" << managedClass << "\n";
+              << "，所辖班级：" << classText << "\n";
 
     while (true) {
         std::cout << "\n--- 教师菜单 ---\n"
@@ -29,15 +75,9 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                   << "9 编辑学生信息\n"
                   << "10 修改密码\n"
                   << "11 查看我的登录记录\n"
-                  << "0 退出登录\n"
-                  << "请选择：";
+                  << "0 退出登录\n";
 
-        int op = -1;
-        if (!(std::cin >> op)) {
-            std::cin.clear();
-            std::cin.ignore(10000, '\n');
-            break;
-        }
+        int op = readInt("请选择：");
 
         if (op == 0) {
             break;
@@ -45,7 +85,6 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
 
         try {
             if (op == 1) {
-                // 查看所辖班级学生列表
                 auto students = service.listStudents(teacher);
                 std::cout << "学号 | 姓名 | 性别 | 年级 | 电话\n";
                 for (const auto& s : students) {
@@ -56,53 +95,46 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                               << s.phone << "\n";
                 }
             } else if (op == 2) {
-                // 录入/修改成绩：由 TeacherService 内部校验 0-100
                 std::string sid, cid;
-                double val;
-                std::cout << "学号 课程号 分数：";
-                std::cin >> sid >> cid >> val;
+                std::cout << "学号 课程号：";
+                std::cin >> sid >> cid;
+                double val = readDouble("分数：");
                 service.inputScore(teacher, sid, cid, val);
                 std::cout << "成绩已保存\n";
             } else if (op == 3) {
-                // 总分/平均分排名，支持升序/降序
-                int order = 1;
-                std::cout << "排序方式（1 降序，0 升序）：";
-                std::cin >> order;
+                int order = readInt("排序方式（1 降序，0 升序）：");
                 bool ascending = (order == 0);
 
                 auto ranks = service.getTotalRank(teacher, ascending);
                 std::cout << "名次 | 学号 | 姓名 | 总分 | 平均分\n";
-                int rank = 1;
                 for (const auto& r : ranks) {
-                    std::cout << rank++ << " | "
+                    std::cout << r.rank << " | "
                               << r.studentId << " | "
                               << r.name << " | "
                               << r.total << " | "
                               << r.avg << "\n";
                 }
             } else if (op == 4) {
-                // 单科排名
                 std::string cid;
-                int order = 1;
                 std::cout << "课程号：";
                 std::cin >> cid;
-                std::cout << "排序方式（1 降序，0 升序）：";
-                std::cin >> order;
+                int order = readInt("排序方式（1 降序，0 升序）：");
                 bool ascending = (order == 0);
 
                 auto ranks = service.getCourseRank(teacher, cid, ascending);
                 std::cout << "单科排名（"
-                          << service.getCourseName(cid) << "）：\n";
-                std::cout << "名次 | 学号 | 分数\n";
-                int rank = 1;
+                          << service.getCourseName(cid)
+                          << "，缺考按0分计）：\n";
+                std::cout << "名次 | 学号 | 姓名 | 分数\n";
                 for (const auto& r : ranks) {
-                    std::cout << rank++ << " | "
-                              << r.first << " | "
-                              << r.second << "\n";
+                    std::cout << r.rank << " | "
+                              << r.studentId << " | "
+                              << r.name << " | "
+                              << r.score << "\n";
                 }
             } else if (op == 5) {
-                // 班级各科统计
                 auto stats = service.getClassStats(teacher);
+                std::cout << "统计口径：本班全员，缺考按0分计\n";
                 std::cout << "课程号 | 课程名 | 人数 | 平均分 | 最高分 | 最低分 | 及格 | 不及格 | 及格率\n";
                 for (const auto& st : stats) {
                     std::cout << st.courseId << " | "
@@ -116,14 +148,12 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                               << st.passRate << "%\n";
                 }
             } else if (op == 6) {
-                // 导出班级数据到 TXT
                 std::string outPath;
-                std::cout << "导出路径（例如 export/class_report.txt）：";
+                std::cout << "导出路径（例如 export/class_report.txt，目录需存在）：";
                 std::cin >> outPath;
                 service.exportClassData(teacher, outPath);
                 std::cout << "导出成功：" << outPath << "\n";
             } else if (op == 7) {
-                // 批量导入成绩：文件每行“学号|课程号|分数”
                 std::string filePath;
                 std::cout << "导入文件路径（格式：学号|课程号|分数）：";
                 std::cin >> filePath;
@@ -132,7 +162,6 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                 int count = importService.importScoresFromTxt(teacher, filePath);
                 std::cout << "成功导入 " << count << " 条成绩\n";
             } else if (op == 8) {
-                // 模糊检索：按学号或姓名关键字
                 std::string keyword;
                 std::cout << "输入学号或姓名关键字：";
                 std::cin >> keyword;
@@ -151,7 +180,6 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                     }
                 }
             } else if (op == 9) {
-                // 编辑学生信息：用编号选择字段，避免手输英文
                 std::string sid;
                 std::cout << "请输入要修改的学生学号：";
                 std::cin >> sid;
@@ -161,11 +189,8 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                           << "2 性别\n"
                           << "3 年级\n"
                           << "4 电话\n"
-                          << "0 取消\n"
-                          << "请选择：";
-
-                int fieldChoice = -1;
-                std::cin >> fieldChoice;
+                          << "0 取消\n";
+                int fieldChoice = readInt("请选择：");
 
                 if (fieldChoice == 0) {
                     std::cout << "已取消\n";
@@ -189,14 +214,12 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                 service.editStudent(teacher, sid, field, value);
                 std::cout << "学生信息已更新\n";
             } else if (op == 10) {
-                // 修改密码：会更新内存中的教师对象并回写 users.txt
                 std::string newPwd;
                 std::cout << "请输入新密码：";
                 std::cin >> newPwd;
                 service.changePassword(teacher, newPwd);
                 std::cout << "密码修改成功\n";
             } else if (op == 11) {
-                // 查看个人登录记录：LoginSession 已记录登录/登出日志
                 auto logs = LogManager::instance().query(
                     teacher.getAccount(), "登录");
 
@@ -208,6 +231,10 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                         std::cout << line << "\n";
                     }
                 }
+
+                std::cout << "\n按回车返回菜单...";
+                std::cin.ignore(10000, '\n');
+                std::cin.get();
             } else {
                 std::cout << "无效选项\n";
             }
