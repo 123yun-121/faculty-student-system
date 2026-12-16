@@ -24,6 +24,8 @@ void runTeacherMenu(TeacherService& service, const Teacher& teacher) {
                   << "5 班级统计\n"
                   << "6 导出班级数据\n"
                   << "7 批量导入成绩\n"
+                  << "8 模糊检索学生\n"
+                  << "9 编辑学生信息\n"
                   << "0 退出登录\n"
                   << "请选择：";
 
@@ -120,6 +122,32 @@ void runTeacherMenu(TeacherService& service, const Teacher& teacher) {
                 ImportService importService;
                 int count = importService.importScoresFromTxt(teacher, filePath);
                 std::cout << "成功导入 " << count << " 条成绩\n";
+            } else if (op == 8) {
+                // 模糊检索：按学号或姓名关键字
+                std::string keyword;
+                std::cout << "输入学号或姓名关键字：";
+                std::cin >> keyword;
+
+                auto students = service.searchStudents(teacher, keyword);
+                if (students.empty()) {
+                    std::cout << "未找到匹配学生\n";
+                } else {
+                    std::cout << "学号 | 姓名 | 性别 | 年级 | 电话\n";
+                    for (const auto& s : students) {
+                        std::cout << s.studentId << " | "
+                                  << s.name << " | "
+                                  << s.gender << " | "
+                                  << s.grade << " | "
+                                  << s.phone << "\n";
+                    }
+                }
+            } else if (op == 9) {
+                // 编辑学生信息
+                std::string sid, field, value;
+                std::cout << "学号 字段(name/gender/grade/phone) 新值：";
+                std::cin >> sid >> field >> value;
+                service.editStudent(teacher, sid, field, value);
+                std::cout << "学生信息已更新\n";
             } else {
                 std::cout << "无效选项\n";
             }

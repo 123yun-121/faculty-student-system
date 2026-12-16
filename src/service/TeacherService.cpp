@@ -316,5 +316,67 @@ bool TeacherService::exportClassData(const Teacher& teacher,
         teacher.getAccount(), teacher.roleName(), "导出班级数据", outPath);
     return true;
 }
+// 模糊检索本班学生：关键字匹配学号或姓名
+std::vector<StudentRecord> TeacherService::searchStudents(
+    const Teacher& teacher, const std::string& keyword) const {
+    requireRole(teacher, Role::TEACHER);
 
+    auto students = listStudents(teacher);
+    std::vector<StudentRecord> result;
+
+    for (const auto& s : students) {
+        if (s.studentId.find(keyword) != std::string::npos ||
+            s.name.find(keyword) != std::string::npos) {
+            result.push_back(s);
+        }
+    }
+    return result;
+}
+
+// 编辑本班学生信息
+void TeacherService::editStudent(const Teacher& teacher,
+                                 const std::string& studentId,
+                                 const std::string& field,
+                                 const std::string& newValue) {
+    requireRole(teacher, Role::TEACHER);
+
+    if (!isStudentInManagedClass(teacher, studentId)) {
+        throw SmsException("该学生不在你所辖班级");
+    }
+
+    if (field != "name" && field != "gender" &&
+        field != "grade" && field != "phone") {
+        throw SmsException("不支持修改的字段: " + field);
+    }
+
+    auto allStudents = FileManager::loadAll<StudentRecord>(path("students.txt"));
+    bool found = false;
+
+    for (auto& s : allStudents) {
+        if (s.studentId != studentId) continue;
+
+        if (field == "name") s.name = newValue;
+        else if (field == "gender") s.gender = newValue;
+        else if (field == "grade") s.grade = newValue;
+        else if (field == "phone") s.phone = newValue;
+
+        found = true;
+        break;
+    }
+
+    if (!found) {
+        throw SmsException("学生不存在: " + studentId);
+    }
+
+    std::vector<std::string> lines;
+    lines.reserve(allStudents.size());
+    for (const auto& s : allStudents) {
+        lines.push_back(s.serialize());
+    }
+    FileManager::writeLines(path("students.txt"), lines);
+
+    LogManager::instance().record(
+        teacher.getAccount(), teacher.roleName(), "编辑学生信息",
+        studentId + "|" + field + "|" + newValue);
+}
 } // namespace sms
