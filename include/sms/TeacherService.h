@@ -9,11 +9,13 @@
 
 namespace sms {
 
+class UserManager;
+
 // 单科班级统计结果（缺考按 0 分计）
 struct CourseStat {
     std::string courseId;
     std::string courseName;
-    int count = 0;             // 本班学生人数
+    int count = 0;
     double avg = 0.0;
     double maxScore = 0.0;
     double minScore = 0.0;
@@ -29,7 +31,7 @@ struct StudentTotalRank {
     double total = 0.0;
     double avg = 0.0;
     int count = 0;
-    int rank = 0;              // 并列名次：1,2,2,4
+    int rank = 0;
 };
 
 // 单科排名结果（缺考按 0 分参与）
@@ -42,7 +44,8 @@ struct CourseRankItem {
 
 class TeacherService {
 public:
-    explicit TeacherService(std::string dataDir = "data");
+    // 传入 UserManager，改密时统一通过 users_.save() 落盘
+    explicit TeacherService(UserManager& users, std::string dataDir = "data");
 
     // 返回第一个所辖班级，兼容旧接口
     std::string findManagedClass(const Teacher& teacher) const;
@@ -59,6 +62,9 @@ public:
                     const std::string& courseId,
                     double value);
 
+    // 根据课程号查课程名，找不到时返回课程号兜底
+    std::string getCourseName(const std::string& courseId) const;
+
     // 模糊检索本班学生：按学号或姓名
     std::vector<StudentRecord> searchStudents(
         const Teacher& teacher, const std::string& keyword) const;
@@ -69,10 +75,14 @@ public:
                      const std::string& field,
                      const std::string& newValue);
 
-    // 教师修改自己的登录密码
-    void changePassword(Teacher& teacher, const std::string& newRawPassword);
+    // 验证原密码，不正确时抛 SmsException
+    void verifyPassword(const Teacher& teacher,
+                        const std::string& rawPassword) const;
 
-    std::string getCourseName(const std::string& courseId) const;
+    // 教师修改自己的登录密码：内部再次验证原密码
+    void changePassword(Teacher& teacher,
+                        const std::string& oldRawPassword,
+                        const std::string& newRawPassword);
 
     // 总分/平均分排名，使用 GradeRule 并列名次
     std::vector<StudentTotalRank> getTotalRank(
@@ -97,6 +107,7 @@ private:
                                  const std::string& studentId) const;
     bool courseExists(const std::string& courseId) const;
 
+    UserManager& users_;
     std::string dataDir_;
 };
 

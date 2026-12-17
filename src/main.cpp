@@ -20,6 +20,7 @@ using namespace sms;
 
 int main() {
 #ifdef _WIN32
+    // 项目源码、数据文件、控制台统一使用 UTF-8
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
 #endif
@@ -27,7 +28,7 @@ int main() {
     UserManager users;
     AdminService adminService(users);
     StudentService studentService(users);
-    TeacherService teacherService;
+    TeacherService teacherService(users);
 
     std::cout << "师生管理系统\n";
 
@@ -58,6 +59,7 @@ int main() {
             } else if (user->getRole() == Role::STUDENT) {
                 runStudentMenu(studentService, *user);
             } else if (user->getRole() == Role::TEACHER) {
+            // login 返回基类 User*，教师业务需要 Teacher*，用 dynamic_cast 安全转换
                 auto* teacher = dynamic_cast<Teacher*>(user);
                 if (teacher == nullptr) {
                     throw SmsException("教师对象类型错误");

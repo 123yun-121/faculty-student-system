@@ -1,6 +1,7 @@
 #include "sms/TeacherMenu.h"
 
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -149,7 +150,7 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                 }
             } else if (op == 6) {
                 std::string outPath;
-                std::cout << "导出路径（例如 export/class_report.txt，目录需存在）：";
+                std::cout << "导出路径（例如 export/class_report.txt）：";
                 std::cin >> outPath;
                 service.exportClassData(teacher, outPath);
                 std::cout << "导出成功：" << outPath << "\n";
@@ -214,26 +215,48 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                 service.editStudent(teacher, sid, field, value);
                 std::cout << "学生信息已更新\n";
             } else if (op == 10) {
+                std::string oldPwd;
+                std::cout << "请输入原密码：";
+                std::cin >> oldPwd;
+
+                // 先验证原密码，错误不会继续问新密码
+                service.verifyPassword(teacher, oldPwd);
+
                 std::string newPwd;
                 std::cout << "请输入新密码：";
                 std::cin >> newPwd;
-                service.changePassword(teacher, newPwd);
+
+                service.changePassword(teacher, oldPwd, newPwd);
                 std::cout << "密码修改成功\n";
             } else if (op == 11) {
-                auto logs = LogManager::instance().query(
-                    teacher.getAccount(), "登录");
+                // 先查该账号全部日志，再按字段精确筛选登录/登出
+                auto logs = LogManager::instance().query(teacher.getAccount());
 
-                if (logs.empty()) {
+                std::vector<std::string> matched;
+                for (const auto& line : logs) {
+                    std::stringstream ss(line);
+                    std::string token;
+                    std::vector<std::string> parts;
+                    while (std::getline(ss, token, '|')) {
+                        parts.push_back(token);
+                    }
+                    if (parts.size() >= 4 &&
+                        (parts[3] == "登录" || parts[3] == "登出")) {
+                        matched.push_back(line);
+                    }
+                }
+
+                if (matched.empty()) {
                     std::cout << "暂无登录记录\n";
                 } else {
                     std::cout << "--- 我的登录记录 ---\n";
-                    for (const auto& line : logs) {
+                    for (const auto& line : matched) {
                         std::cout << line << "\n";
                     }
                 }
 
+                // readInt 已经吃掉选择菜单那一行的回车，这里只等一次回车
                 std::cout << "\n按回车返回菜单...";
-                std::cin.ignore(10000, '\n');
                 std::cin.get();
             } else {
                 std::cout << "无效选项\n";
