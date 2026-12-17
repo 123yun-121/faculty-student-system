@@ -14,10 +14,21 @@
 #include "sms/LogManager.h"
 #include "sms/Score.h"
 #include "sms/Subject.h"
+#include "sms/Table.h"
 #include "sms/UserManager.h"
 #include "sms/common.h"
 
 namespace sms {
+
+namespace {
+
+std::string formatFixed(double value, int precision) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(precision) << value;
+    return oss.str();
+}
+
+} // namespace
 
 TeacherService::TeacherService(UserManager& users, std::string dataDir)
     : users_(users), dataDir_(std::move(dataDir)) {}
@@ -156,7 +167,7 @@ std::string TeacherService::getCourseName(const std::string& courseId) const {
     return courseId;
 }
 
-// 总分/平均分排名：先聚合，再排序，最后由 GradeRule 统一赋并列名次
+// 总分/绩点排名：先聚合，再排序，最后由 GradeRule 统一赋并列名次
 std::vector<StudentTotalRank> TeacherService::getTotalRank(
     const Teacher& teacher, bool ascending) const {
     requireRole(teacher, Role::TEACHER);
@@ -164,7 +175,7 @@ std::vector<StudentTotalRank> TeacherService::getTotalRank(
     auto students = listStudents(teacher);
     auto scores = FileManager::loadAll<Score>(path("scores.txt"));
 
-    // 先以本班全体学生为基底，没成绩的学生总分/平均分为 0
+    // 先以本班全体学生为基底，没成绩的学生总分/绩点为 0
     std::map<std::string, StudentTotalRank> table;
     for (const auto& s : students) {
         StudentTotalRank item;
@@ -184,7 +195,8 @@ std::vector<StudentTotalRank> TeacherService::getTotalRank(
     std::vector<StudentTotalRank> result;
     for (auto& kv : table) {
         auto& item = kv.second;
-        item.avg = item.count > 0 ? item.total / item.count : 0.0;
+        const double avg = item.count > 0 ? item.total / item.count : 0.0;
+        item.gpa = GradeRule::toGpa(avg);
         result.push_back(item);
     }
 
@@ -322,7 +334,7 @@ std::vector<CourseStat> TeacherService::getClassStats(
     return result;
 }
 
-// 导出班级数据：自动建目录，竖排分节输出，避免不同字体下对齐错位
+// 导出班级数据：自动建目录，各表格按 VS Code 等宽字体对齐
 bool TeacherService::exportClassData(const Teacher& teacher,
                                      const std::string& outPath) const {
     requireRole(teacher, Role::TEACHER);
@@ -339,7 +351,7 @@ bool TeacherService::exportClassData(const Teacher& teacher,
 
     auto classNames = listManagedClasses(teacher);
     std::string classText;
-    for (size_t i = 0; i < classNames.size(); ++i) {
+    for (std::size_t i = 0; i < classNames.size(); ++i) {
         if (i > 0) classText += ", ";
         classText += classNames[i];
     }
@@ -353,77 +365,74 @@ bool TeacherService::exportClassData(const Teacher& teacher,
         scoreMap[{sc.getStudentId(), sc.getCourseId()}] = sc.getValue();
     }
 
-    std::ostringstream out;
-    out << "班级: " << classText << "\n";
+    std::vector<std::string> lines;
+    lines.push_back("班级：" + classText);
 
-    out << "===== 学生信息 =====\n";
+    auto appendTable = [&lines](const std::vector<std::string>& headers,
+                                const std::vector<std::vector<std::string>>& rows) {
+        auto table = formatTable(headers, rows);
+        lines.insert(lines.end(), table.begin(), table.end());
+    };
+
+    lines.push_back("");
+    lines.push_back("===== 学生信息 =====");
+    std::vector<std::vector<std::string>> studentRows;
     for (const auto& s : students) {
-        out << "学号: " << s.studentId << "\n"
-            << "姓名: " << s.name << "\n"
-            << "性别: " << s.gender << "\n"
-            << "年级: " << s.grade << "\n"
-            << "电话: " << s.phone << "\n\n";
+        studentRows.push_back({s.studentId, s.name, s.gender, s.grade, s.phone});
     }
+    appendTable({"学号", "姓名", "性别", "年级", "电话"}, studentRows);
 
-    out << "===== 全科成绩单（缺考按0分计） =====\n";
+    lines.push_back("");
+    lines.push_back("===== 全科成绩单（缺考按0分计） =====");
+    std::vector<std::vector<std::string>> scoreRows;
     for (const auto& s : students) {
-        out << "学号: " << s.studentId << " 姓名: " << s.name << "\n";
         for (const auto& sub : subjects) {
             double v = 0.0;
             auto it = scoreMap.find({s.studentId, sub.getCourseId()});
             if (it != scoreMap.end()) v = it->second;
-
-            out << "  " << sub.getCourseId() << " "
-                << sub.getName() << ": "
-                << std::fixed << std::setprecision(2) << v << "\n";
+            scoreRows.push_back({s.studentId, s.name, sub.getCourseId(),
+                                 sub.getName(), formatFixed(v, 2)});
         }
-        out << "\n";
     }
+    appendTable({"学号", "姓名", "课程号", "课程名", "分数"}, scoreRows);
 
-    out << "===== 总分/平均分排名 =====\n";
+    lines.push_back("");
+    lines.push_back("===== 总分/绩点排名 =====");
     auto ranks = getTotalRank(teacher, false);
+    std::vector<std::vector<std::string>> rankRows;
     for (const auto& r : ranks) {
-        out << "名次: " << r.rank
-            << " 学号: " << r.studentId
-            << " 姓名: " << r.name
-            << " 总分: " << std::fixed << std::setprecision(2) << r.total
-            << " 平均分: " << r.avg << "\n";
+        rankRows.push_back({std::to_string(r.rank), r.studentId, r.name,
+                            formatFixed(r.total, 2), formatFixed(r.gpa, 1)});
     }
+    appendTable({"名次", "学号", "姓名", "总分", "绩点"}, rankRows);
 
-    out << "\n===== 单科排名表 =====\n";
+    lines.push_back("");
+    lines.push_back("===== 单科排名表 =====");
     for (const auto& sub : subjects) {
-        out << "课程: " << sub.getCourseId() << " " << sub.getName() << "\n";
+        lines.push_back("课程：" + sub.getCourseId() + " " + sub.getName());
         auto courseRanks = getCourseRank(teacher, sub.getCourseId(), false);
+        std::vector<std::vector<std::string>> courseRows;
         for (const auto& r : courseRanks) {
-            out << "  名次: " << r.rank
-                << " 学号: " << r.studentId
-                << " 姓名: " << r.name
-                << " 分数: " << std::fixed << std::setprecision(2) << r.score
-                << "\n";
+            courseRows.push_back({std::to_string(r.rank), r.studentId, r.name,
+                                  formatFixed(r.score, 2)});
         }
-        out << "\n";
+        appendTable({"名次", "学号", "姓名", "分数"}, courseRows);
+        lines.push_back("");
     }
 
-    out << "===== 班级统计（缺考按0分计） =====\n";
+    lines.push_back("===== 班级统计（缺考按0分计） =====");
     auto stats = getClassStats(teacher);
+    std::vector<std::vector<std::string>> statRows;
     for (const auto& st : stats) {
-        out << "课程号: " << st.courseId
-            << " 课程名: " << st.courseName
-            << " 人数: " << st.count
-            << " 平均分: " << std::fixed << std::setprecision(2) << st.avg
-            << " 最高分: " << st.maxScore
-            << " 最低分: " << st.minScore
-            << " 及格: " << st.passCount
-            << " 不及格: " << st.failCount
-            << " 及格率: " << st.passRate << "%\n";
+        statRows.push_back({st.courseId, st.courseName, std::to_string(st.count),
+                            formatFixed(st.avg, 2), formatFixed(st.maxScore, 2),
+                            formatFixed(st.minScore, 2),
+                            std::to_string(st.passCount),
+                            std::to_string(st.failCount),
+                            formatFixed(st.passRate, 2) + "%"});
     }
-
-    std::vector<std::string> lines;
-    std::istringstream in(out.str());
-    std::string line;
-    while (std::getline(in, line)) {
-        lines.push_back(line);
-    }
+    appendTable({"课程号", "课程名", "人数", "平均分", "最高分", "最低分",
+                 "及格", "不及格", "及格率"}, statRows);
 
     FileManager::writeLines(outPath, lines);
 

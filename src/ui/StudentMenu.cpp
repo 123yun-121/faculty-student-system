@@ -79,10 +79,8 @@ void runStudentMenu(StudentService& service, User& student) {
                     break;
                 }
                 case 2: {
-                    const std::string cid =
-                        optional(readToken("课程号（查全部输入 -）："));
                     std::cout << "\n----- 成绩查询 -----\n";
-                    printLines(service.getScores(student, cid));
+                    printLines(service.getScores(student));
                     break;
                 }
                 case 3: {

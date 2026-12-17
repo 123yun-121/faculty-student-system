@@ -15,6 +15,7 @@
 #include "sms/Student.h"
 #include "sms/StudentRecord.h"
 #include "sms/Subject.h"
+#include "sms/Table.h"
 #include "sms/Teacher.h"
 #include "sms/TeacherRecord.h"
 #include "sms/User.h"
@@ -203,12 +204,12 @@ void AdminService::requireAdmin(const User& admin) const {
 std::vector<std::string> AdminService::listUsers(const User& admin) const {
     requireAdmin(admin);
 
-    std::vector<std::string> result;
+    std::vector<std::vector<std::string>> rows;
     for (const auto& user : users_.getAll()) {
-        result.push_back(user->getAccount() + " | " + user->roleName() + " | " +
-                         (user->isEnabled() ? "启用" : "禁用"));
+        rows.push_back({user->getAccount(), user->roleName(),
+                        user->isEnabled() ? "启用" : "禁用"});
     }
-    return result;
+    return formatTable({"账号", "角色", "状态"}, rows);
 }
 //新增账号
 bool AdminService::addStudent(const User& admin,
@@ -500,24 +501,22 @@ std::string AdminService::batchDeleteUsers(const User& admin,
 std::vector<std::string> AdminService::listStudents(const User& admin) const {
     requireAdmin(admin);
 
-    std::vector<std::string> result;
+    std::vector<std::vector<std::string>> rows;
     for (const auto& record : loadStudents(dataDir_)) {
-        result.push_back(record.studentId + " | " + record.name + " | " +
-                         record.gender + " | " + record.grade + " | " +
-                         record.phone);
+        rows.push_back({record.studentId, record.name, record.gender,
+                        record.grade, record.phone});
     }
-    return result;
+    return formatTable({"学号", "姓名", "性别", "年级", "电话"}, rows);
 }
 
 std::vector<std::string> AdminService::listTeachers(const User& admin) const {
     requireAdmin(admin);
 
-    std::vector<std::string> result;
+    std::vector<std::vector<std::string>> rows;
     for (const auto& record : loadTeachers(dataDir_)) {
-        result.push_back(record.teacherId + " | " + record.name + " | " +
-                         record.phone);
+        rows.push_back({record.teacherId, record.name, record.phone});
     }
-    return result;
+    return formatTable({"工号", "姓名", "电话"}, rows);
 }
 
 bool AdminService::updateStudent(const User& admin, const std::string& studentId,
@@ -673,7 +672,7 @@ std::vector<std::string> AdminService::listScores(
     requireAdmin(admin);
 
     const auto subjects = loadSubjects(dataDir_);
-    std::vector<std::string> result;
+    std::vector<std::vector<std::string>> rows;
     for (const auto& score : loadScores(dataDir_)) {
         if (!studentId.empty() && score.getStudentId() != studentId) {
             continue;
@@ -689,10 +688,10 @@ std::vector<std::string> AdminService::listScores(
                 break;
             }
         }
-        result.push_back(score.getStudentId() + " | " + label +
-                         " | " + formatScore(score.getValue()));
+        rows.push_back({score.getStudentId(), label,
+                        formatScore(score.getValue())});
     }
-    return result;
+    return formatTable({"学号", "课程", "分数"}, rows);
 }
 
 bool AdminService::setScore(const User& admin, const std::string& studentId,
@@ -757,16 +756,19 @@ bool AdminService::deleteScore(const User& admin, const std::string& studentId,
 std::vector<std::string> AdminService::listClasses(const User& admin) const {
     requireAdmin(admin);
 
-    std::vector<std::string> result;
+    std::vector<std::vector<std::string>> rows;
     for (const auto& item : loadClasses(dataDir_)) {
-        std::string line = item.getName() + " | " + item.getTeacherId() + " |";
+        std::string studentText;
         const auto& students = item.getStudents();
         for (std::size_t i = 0; i < students.size(); ++i) {
-            line += (i == 0 ? " " : ",") + students[i];
+            if (i > 0) {
+                studentText += ",";
+            }
+            studentText += students[i];
         }
-        result.push_back(line);
+        rows.push_back({item.getName(), item.getTeacherId(), studentText});
     }
-    return result;
+    return formatTable({"班级", "班主任", "学生名单"}, rows);
 }
 
 bool AdminService::addClass(const User& admin, const std::string& className,
@@ -879,11 +881,11 @@ bool AdminService::removeStudentFromClass(const User& admin,
 std::vector<std::string> AdminService::listSubjects(const User& admin) const {
     requireAdmin(admin);
 
-    std::vector<std::string> result;
+    std::vector<std::vector<std::string>> rows;
     for (const auto& subject : loadSubjects(dataDir_)) {
-        result.push_back(subject.getCourseId() + " | " + subject.getName());
+        rows.push_back({subject.getCourseId(), subject.getName()});
     }
-    return result;
+    return formatTable({"课程号", "课程名"}, rows);
 }
 
 bool AdminService::addSubject(const User& admin, const std::string& courseId,

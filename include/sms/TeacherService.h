@@ -24,12 +24,12 @@ struct CourseStat {
     double passRate = 0.0;
 };
 
-// 总分/平均分排名结果
+// 总分/绩点排名结果（绩点按该生全部课程的平均分换算）
 struct StudentTotalRank {
     std::string studentId;
     std::string name;
     double total = 0.0;
-    double avg = 0.0;
+    double gpa = 0.0;
     int count = 0;
     int rank = 0;
 };

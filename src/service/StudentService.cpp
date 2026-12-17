@@ -16,6 +16,7 @@
 #include "sms/Student.h"
 #include "sms/StudentRecord.h"
 #include "sms/Subject.h"
+#include "sms/Table.h"
 #include "sms/User.h"
 #include "sms/UserManager.h"
 #include "sms/common.h"
@@ -167,12 +168,12 @@ std::vector<std::string> StudentService::getInfo(const User& student) const {
     }
 
     std::vector<std::string> result;
-    result.push_back("学号    : " + record.studentId);
-    result.push_back("姓名    : " + record.name);
-    result.push_back("性别    : " + record.gender);
-    result.push_back("年级    : " + record.grade);
-    result.push_back("班级    : " + className);
-    result.push_back("联系方式: " + record.phone);
+    result.push_back("学号：" + record.studentId);
+    result.push_back("姓名：" + record.name);
+    result.push_back("性别：" + record.gender);
+    result.push_back("年级：" + record.grade);
+    result.push_back("班级：" + className);
+    result.push_back("联系方式：" + record.phone);
 
     LogManager::instance().record(student.getAccount(), student.roleName(),
                                   "查看个人信息");
@@ -185,7 +186,7 @@ std::vector<std::string> StudentService::getScores(const User& student,
     const std::string sid = studentIdOf(student);
     const auto subjects = loadSubjects(dataDir_);
 
-    std::vector<std::string> result;
+    std::vector<std::vector<std::string>> rows;
     double total = 0.0;
     int count = 0;
     for (const auto& score : loadScores(dataDir_)) {
@@ -196,17 +197,24 @@ std::vector<std::string> StudentService::getScores(const User& student,
             continue;
         }
 
-        result.push_back(score.getCourseId() + " " +
-                         courseName(subjects, score.getCourseId()) + " : " +
-                         formatScore(score.getValue()));
+        rows.push_back({score.getCourseId(),
+                        courseName(subjects, score.getCourseId()),
+                        formatScore(score.getValue())});
         total += score.getValue();
         ++count;
     }
 
+    std::vector<std::string> result;
+    auto table = formatTable({"课程号", "课程名", "分数"}, rows);
+    if (table.empty()) {
+        result.push_back("（暂无成绩）");
+    } else {
+        result.insert(result.end(), table.begin(), table.end());
+    }
     result.push_back("------------------------------");
-    result.push_back("总分    : " + formatScore(total));
-    result.push_back("平均分  : " + formatScore(count ? total / count : 0.0));
-    result.push_back("科目数  : " + std::to_string(count));
+    result.push_back("总分：" + formatScore(total));
+    result.push_back("平均分：" + formatScore(count ? total / count : 0.0));
+    result.push_back("科目数：" + std::to_string(count));
 
     LogManager::instance().record(student.getAccount(), student.roleName(),
                                   "查询成绩", courseId.empty() ? "全部科目" : courseId);
@@ -238,12 +246,13 @@ std::vector<std::string> StudentService::getRank(const User& student) const {
 
     std::vector<std::string> result;
     result.push_back("班级排名（共 " + std::to_string(classmates.size()) + " 人）");
-    result.push_back("总分排名  : 第 " + std::to_string(ranks[self].total) + " 名");
-    result.push_back("平均分排名: 第 " + std::to_string(ranks[self].average) + " 名");
-    result.push_back("总绩点    : " + formatScore(mine.gpa));
+    result.push_back("总分排名：第 " + std::to_string(ranks[self].total) + " 名");
+    result.push_back("平均分排名：第 " + std::to_string(ranks[self].average) + " 名");
+    result.push_back("总绩点：" + formatScore(mine.gpa));
     result.push_back("------------------------------");
-    result.push_back("单科排名（班级内）:");
+    result.push_back("单科排名（班级内）：");
 
+    std::vector<std::vector<std::string>> courseRows;
     for (const auto& subject : subjects) {
         const std::string& cid = subject.getCourseId();
         std::vector<double> values;   // 与 classmates 一一对齐；缺考按 0 计
@@ -257,22 +266,32 @@ std::vector<std::string> StudentService::getRank(const User& student) const {
             }
             values.push_back(value);
         }
-        const std::vector<int> ranks = GradeRule::rankOf(values);
-        result.push_back(subject.getName() + " : 第 " + std::to_string(ranks[self]) +
-                         " 名 / " + formatScore(values[self]) + " 分");
+        const std::vector<int> courseRanks = GradeRule::rankOf(values);
+        courseRows.push_back({subject.getName(),
+                              std::to_string(courseRanks[self]),
+                              formatScore(values[self])});
+    }
+    auto courseTable = formatTable({"课程", "名次", "分数"}, courseRows);
+    if (courseTable.empty()) {
+        result.push_back("（暂无科目）");
+    } else {
+        result.insert(result.end(), courseTable.begin(), courseTable.end());
     }
 
     // 全班排名一览：按学号升序，同分并列名次（组长 12-16 确认）
     result.push_back("------------------------------");
-    result.push_back("全班排名一览（按学号）:");
+    result.push_back("全班排名一览（按学号）：");
+    std::vector<std::vector<std::string>> rankRows;
     for (std::size_t i = 0; i < classmates.size(); ++i) {
         const ScoreSummary s = summarize(scores, classmates[i]);
-        result.push_back(classmates[i] +
-                         " 总分 " + formatScore(s.total) + "(第 " +
-                         std::to_string(ranks[i].total) + " 名) 均分 " +
-                         formatScore(s.average) + "(第 " +
-                         std::to_string(ranks[i].average) + " 名)");
+        rankRows.push_back({classmates[i], formatScore(s.total),
+                            std::to_string(ranks[i].total),
+                            formatScore(s.average),
+                            std::to_string(ranks[i].average)});
     }
+    auto rankTable = formatTable(
+        {"学号", "总分", "总分排名", "平均分", "平均分排名"}, rankRows);
+    result.insert(result.end(), rankTable.begin(), rankTable.end());
 
     LogManager::instance().record(student.getAccount(), student.roleName(),
                                   "查看排名");

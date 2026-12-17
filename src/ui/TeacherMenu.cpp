@@ -1,5 +1,6 @@
 #include "sms/TeacherMenu.h"
 
+#include <iomanip>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -7,6 +8,7 @@
 
 #include "sms/ImportService.h"
 #include "sms/LogManager.h"
+#include "sms/Table.h"
 #include "sms/common.h"
 
 namespace sms {
@@ -49,6 +51,29 @@ double readDouble(const std::string& prompt) {
     }
 }
 
+std::string formatNumber(double value) {
+    std::ostringstream oss;
+    oss << value;
+    return oss.str();
+}
+
+std::string formatFixed(double value, int precision) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(precision) << value;
+    return oss.str();
+}
+
+void printTable(const std::vector<std::string>& headers,
+                const std::vector<std::vector<std::string>>& rows) {
+    if (rows.empty()) {
+        std::cout << "没有记录。\n";
+        return;
+    }
+    for (const auto& line : formatTable(headers, rows)) {
+        std::cout << line << "\n";
+    }
+}
+
 } // namespace
 
 void runTeacherMenu(TeacherService& service, Teacher& teacher) {
@@ -67,7 +92,7 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
         std::cout << "\n--- 教师菜单 ---\n"
                   << "1 查看所辖班级学生\n"
                   << "2 录入/修改成绩\n"
-                  << "3 总分/平均分排名\n"
+                  << "3 总分 / 绩点排名\n"
                   << "4 单科排名\n"
                   << "5 班级统计\n"
                   << "6 导出班级数据\n"
@@ -87,14 +112,12 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
         try {
             if (op == 1) {
                 auto students = service.listStudents(teacher);
-                std::cout << "学号 | 姓名 | 性别 | 年级 | 电话\n";
+                std::vector<std::vector<std::string>> rows;
                 for (const auto& s : students) {
-                    std::cout << s.studentId << " | "
-                              << s.name << " | "
-                              << s.gender << " | "
-                              << s.grade << " | "
-                              << s.phone << "\n";
+                    rows.push_back({s.studentId, s.name, s.gender, s.grade,
+                                    s.phone});
                 }
+                printTable({"学号", "姓名", "性别", "年级", "电话"}, rows);
             } else if (op == 2) {
                 std::string sid, cid;
                 std::cout << "学号 课程号：";
@@ -107,14 +130,13 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                 bool ascending = (order == 0);
 
                 auto ranks = service.getTotalRank(teacher, ascending);
-                std::cout << "名次 | 学号 | 姓名 | 总分 | 平均分\n";
+                std::vector<std::vector<std::string>> rows;
                 for (const auto& r : ranks) {
-                    std::cout << r.rank << " | "
-                              << r.studentId << " | "
-                              << r.name << " | "
-                              << r.total << " | "
-                              << r.avg << "\n";
+                    rows.push_back({std::to_string(r.rank), r.studentId, r.name,
+                                    formatNumber(r.total),
+                                    formatFixed(r.gpa, 1)});
                 }
+                printTable({"名次", "学号", "姓名", "总分", "绩点"}, rows);
             } else if (op == 4) {
                 std::string cid;
                 std::cout << "课程号：";
@@ -126,28 +148,28 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                 std::cout << "单科排名（"
                           << service.getCourseName(cid)
                           << "，缺考按0分计）：\n";
-                std::cout << "名次 | 学号 | 姓名 | 分数\n";
+                std::vector<std::vector<std::string>> rows;
                 for (const auto& r : ranks) {
-                    std::cout << r.rank << " | "
-                              << r.studentId << " | "
-                              << r.name << " | "
-                              << r.score << "\n";
+                    rows.push_back({std::to_string(r.rank), r.studentId, r.name,
+                                    formatNumber(r.score)});
                 }
+                printTable({"名次", "学号", "姓名", "分数"}, rows);
             } else if (op == 5) {
                 auto stats = service.getClassStats(teacher);
                 std::cout << "统计口径：本班全员，缺考按0分计\n";
-                std::cout << "课程号 | 课程名 | 人数 | 平均分 | 最高分 | 最低分 | 及格 | 不及格 | 及格率\n";
+                std::vector<std::vector<std::string>> rows;
                 for (const auto& st : stats) {
-                    std::cout << st.courseId << " | "
-                              << st.courseName << " | "
-                              << st.count << " | "
-                              << st.avg << " | "
-                              << st.maxScore << " | "
-                              << st.minScore << " | "
-                              << st.passCount << " | "
-                              << st.failCount << " | "
-                              << st.passRate << "%\n";
+                    rows.push_back({st.courseId, st.courseName,
+                                    std::to_string(st.count),
+                                    formatNumber(st.avg),
+                                    formatNumber(st.maxScore),
+                                    formatNumber(st.minScore),
+                                    std::to_string(st.passCount),
+                                    std::to_string(st.failCount),
+                                    formatNumber(st.passRate) + "%"});
                 }
+                printTable({"课程号", "课程名", "人数", "平均分", "最高分",
+                            "最低分", "及格", "不及格", "及格率"}, rows);
             } else if (op == 6) {
                 std::string outPath;
                 std::cout << "导出路径（例如 export/class_report.txt）：";
@@ -156,7 +178,7 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                 std::cout << "导出成功：" << outPath << "\n";
             } else if (op == 7) {
                 std::string filePath;
-                std::cout << "导入文件路径（格式：学号|课程号|分数）：";
+                std::cout << "导入文件路径（格式：学号|课程号|分数，例如 data/import_scores.txt）：";
                 std::cin >> filePath;
 
                 ImportService importService;
@@ -171,14 +193,12 @@ void runTeacherMenu(TeacherService& service, Teacher& teacher) {
                 if (students.empty()) {
                     std::cout << "未找到匹配学生\n";
                 } else {
-                    std::cout << "学号 | 姓名 | 性别 | 年级 | 电话\n";
+                    std::vector<std::vector<std::string>> rows;
                     for (const auto& s : students) {
-                        std::cout << s.studentId << " | "
-                                  << s.name << " | "
-                                  << s.gender << " | "
-                                  << s.grade << " | "
-                                  << s.phone << "\n";
+                        rows.push_back({s.studentId, s.name, s.gender, s.grade,
+                                        s.phone});
                     }
+                    printTable({"学号", "姓名", "性别", "年级", "电话"}, rows);
                 }
             } else if (op == 9) {
                 std::string sid;
