@@ -54,11 +54,12 @@ std::vector<std::string> classmatesOf(const std::vector<ClassInfo>& classes,
     return {studentId};
 }
 
-// 单个学生的成绩汇总：总分、平均分、平均绩点（各门课绩点的算术平均）
+// 单个学生的成绩汇总：总分、平均分、总绩点
+// 总绩点按所有课程的算平均分后再套四级制，不按单科逐门计算
 struct ScoreSummary {
     double total = 0.0;
     double average = 0.0;
-    double avgGpa = 0.0;
+    double gpa = 0.0;
     int count = 0;
 };
 
@@ -70,12 +71,11 @@ ScoreSummary summarize(const std::vector<Score>& scores,
             continue;
         }
         s.total += sc.getValue();
-        s.avgGpa += GradeRule::toGpa(sc.getValue());
         ++s.count;
     }
     if (s.count > 0) {
         s.average = s.total / s.count;
-        s.avgGpa /= s.count;
+        s.gpa = GradeRule::toGpa(s.average);
     }
     return s;
 }
@@ -240,7 +240,7 @@ std::vector<std::string> StudentService::getRank(const User& student) const {
     result.push_back("班级排名（共 " + std::to_string(classmates.size()) + " 人）");
     result.push_back("总分排名  : 第 " + std::to_string(ranks[self].total) + " 名");
     result.push_back("平均分排名: 第 " + std::to_string(ranks[self].average) + " 名");
-    result.push_back("平均绩点  : " + formatScore(mine.avgGpa));
+    result.push_back("总绩点    : " + formatScore(mine.gpa));
     result.push_back("------------------------------");
     result.push_back("单科排名（班级内）:");
 
@@ -353,7 +353,8 @@ std::string StudentService::exportReport(const User& student,
     // 采用竖排报表而非固定列宽表格：
     // 不同查看器的等宽字体对中文宽度处理不一致，靠空格补齐容易错位；
     // 每项单独成行后，任何字体和窗口宽度下都不会“歪”。
-    // 字段仍按组长 12-16 确认的顺序：学号、姓名、班级、课程号、课程名、分数、绩点。
+    // 课程行字段：学号、姓名、班级、课程号、课程名、分数；
+    // 总绩点在汇总里按所有课程的平均分统一换算，不显示单科绩点。
     std::vector<std::string> lines;
     lines.push_back("个人成绩报表");
     lines.push_back("==============================");
@@ -366,33 +367,30 @@ std::string StudentService::exportReport(const User& student,
     lines.push_back("------------------------------");
 
     double total = 0.0;
-    double gpaSum = 0.0;
     if (mine.empty()) {
         lines.push_back("（暂无成绩）");
     } else {
         int index = 1;
         for (const auto& sc : mine) {
-            const double gpa = GradeRule::toGpa(sc.getValue());
             lines.push_back(std::to_string(index++) + ". " +
                             sc.getCourseId() + " " +
                             courseName(subjects, sc.getCourseId()));
-            lines.push_back("   分数：" + formatScore(sc.getValue()) +
-                            "   绩点：" + formatScore(gpa));
+            lines.push_back("   分数：" + formatScore(sc.getValue()));
             total += sc.getValue();
-            gpaSum += gpa;
         }
     }
 
     const int count = static_cast<int>(mine.size());
     const double average = count ? total / count : 0.0;
-    const double avgGpa = count ? gpaSum / count : 0.0;
+    // 总绩点按该生全部课程的平均分换算，单科筛选导出时也不变成“单科绩点”
+    const double gpa = summarize(scores, sid).gpa;
 
     lines.push_back("------------------------------");
     lines.push_back("");
     lines.push_back("汇总");
     lines.push_back("总分：" + formatScore(total));
     lines.push_back("平均分：" + formatScore(average));
-    lines.push_back("平均绩点：" + formatScore(avgGpa));
+    lines.push_back("总绩点：" + formatScore(gpa));
     lines.push_back("班级总分排名：" + std::to_string(rankTotal));
     lines.push_back("班级平均分排名：" + std::to_string(rankAverage));
 
