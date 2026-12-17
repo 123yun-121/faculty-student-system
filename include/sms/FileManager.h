@@ -5,7 +5,7 @@
 
 namespace sms {
 
-// 文件读写统一入口：各 Service 不直接使用 fstream
+
 class FileManager {
 public:
     // 按行读整个文件；文件不存在返回空 vector（不抛异常）
@@ -15,22 +15,22 @@ public:
     static void writeLines(const std::string& path,
                            const std::vector<std::string>& lines);
 
-    // 追加一行
+    //追加一行:九路日志时使用
     static void appendLine(const std::string& path, const std::string& line);
 
-    // 备份 / 恢复（（五）2）
+    //备份 / 恢复
     static bool backup(const std::string& sourcePath,
                        const std::string& backupPath);
     static bool restore(const std::string& backupPath,
                         const std::string& sourcePath);
 
-    // 读 → 反序列化 → vector<T>，要求 T 提供 static T deserialize(const std::string&)
-    template <typename T>
+    //模板函数定义：从本地读取数据
+    template <typename T>//T为泛型数据类型
     static std::vector<T> loadAll(const std::string& path) {
         std::vector<T> result;
-        for (const auto& line : readLines(path)) {
+        for (const auto& line : readLines(path)) {//按行读取指定文件
             if (!line.empty()) {
-                result.push_back(T::deserialize(line));
+                result.push_back(T::deserialize(line));//要求T必须传入静态函数工厂
             }
         }
         return result;

@@ -13,7 +13,7 @@ Subject::Subject(std::string courseId, std::string name)
 
 std::string Subject::serialize() const {
     return courseId_ + "|" + name_;
-}
+}//课程号|名称
 
 Subject Subject::deserialize(const std::string& line) {
     std::vector<std::string> parts;

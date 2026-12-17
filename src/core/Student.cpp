@@ -4,7 +4,7 @@
 #include <utility>
 
 namespace sms {
-
+//move实现指针替换
 Student::Student(std::string account, std::string rawPassword,
                  std::string studentId, std::string name, std::string gender,
                  std::string grade, std::string className, std::string phone)

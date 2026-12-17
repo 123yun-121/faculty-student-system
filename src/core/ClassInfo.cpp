@@ -10,14 +10,14 @@ namespace sms {
 
 ClassInfo::ClassInfo(std::string className, std::string teacherId)
     : className_(std::move(className)), teacherId_(std::move(teacherId)) {}
-
+//添加学生
 void ClassInfo::addStudent(const std::string& studentId) {
     if (std::find(studentIds_.begin(), studentIds_.end(), studentId) ==
-        studentIds_.end()) {
+        studentIds_.end()) {//find返回迭代器，未找到返回结束迭代器
         studentIds_.push_back(studentId);
     }
-}
-
+}//遍历查找比较，不重复就加入
+//移除学生
 bool ClassInfo::removeStudent(const std::string& studentId) {
     const auto it = std::find(studentIds_.begin(), studentIds_.end(), studentId);
     if (it == studentIds_.end()) {
@@ -26,7 +26,7 @@ bool ClassInfo::removeStudent(const std::string& studentId) {
     studentIds_.erase(it);
     return true;
 }
-
+//将内存中的班级对象写入txt
 std::string ClassInfo::serialize() const {
     std::ostringstream oss;
     oss << className_ << '|' << teacherId_ << '|';
@@ -34,11 +34,11 @@ std::string ClassInfo::serialize() const {
         if (i != 0) {
             oss << ',';
         }
-        oss << studentIds_[i];
+        oss << studentIds_[i];//格式：班级名|班主任工号|学号1,学号2,学号3
     }
     return oss.str();
 }
-
+//读取txt
 ClassInfo ClassInfo::deserialize(const std::string& line) {
     std::vector<std::string> parts;
     std::stringstream ss(line);
