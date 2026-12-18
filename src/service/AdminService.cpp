@@ -29,7 +29,7 @@ namespace {
 const std::vector<std::string> kDataFiles = {
     "users.txt", "students.txt", "teachers.txt", "scores.txt",
     "classes.txt", "subjects.txt"};
-//批量导入文件时按|拆分
+//批量导入文件时按|拆分，主要用于9：批量导入
 std::vector<std::string> split(const std::string& line) {
     std::vector<std::string> parts;
     std::stringstream ss(line);//字符串流对象
@@ -39,15 +39,15 @@ std::vector<std::string> split(const std::string& line) {
     }
     return parts;
 }
-//五组load/save函数
+//五组load/save函数：对资料进行读取和保存
 std::vector<StudentRecord> loadStudents(const std::string& dataDir) {
     return FileManager::loadAll<StudentRecord>(dataDir + "/students.txt");
-}//FileManager的模板函数：加载txt文件，把对象装入vector容器
+}//FileManager的模板函数：加载txt文件，把对象装入vector容器student record
 
 void saveStudents(const std::string& dataDir,
                   const std::vector<StudentRecord>& records) {
     std::vector<std::string> lines;
-    lines.reserve(records.size());
+    lines.reserve(records.size());//预留容量
     for (const auto& record : records) {
         lines.push_back(record.serialize());
     }
@@ -200,18 +200,22 @@ AdminService::AdminService(UserManager& users,
 void AdminService::requireAdmin(const User& admin) const {
     requireRole(admin, Role::ADMIN);
 }
-//查看所有账号
+
+
+//1.查看所有账号
 std::vector<std::string> AdminService::listUsers(const User& admin) const {
-    requireAdmin(admin);
+    requireAdmin(admin);//权限检测
 
     std::vector<std::vector<std::string>> rows;
     for (const auto& user : users_.getAll()) {
         rows.push_back({user->getAccount(), user->roleName(),
                         user->isEnabled() ? "启用" : "禁用"});
     }
-    return formatTable({"账号", "角色", "状态"}, rows);
+    return formatTable({"账号", "角色", "状态"}, rows);//以表格形式返回
 }
-//新增账号
+
+
+//2.3.4.新增账号
 bool AdminService::addStudent(const User& admin,
                               const std::string& studentId,
                               const std::string& rawPassword,
@@ -231,13 +235,13 @@ bool AdminService::addStudent(const User& admin,
     auto students = loadStudents(dataDir_);
     if (findStudent(students, studentId) >= 0 || userExists(users_, studentId)) {
         return false;
-    }
+    }//创建student类派生对象
 
     auto student = std::make_unique<Student>(studentId, rawPassword, studentId,
                                              name, gender, grade, "", phone);
     if (!users_.addUser(std::move(student))) {
-        return false;
-    }
+        return false;//加入账号管理器
+    }//调用智能指针保存账号
 
     students.push_back(StudentRecord{studentId, name, gender, grade, phone});
     try {
@@ -245,10 +249,10 @@ bool AdminService::addStudent(const User& admin,
     } catch (...) {
         users_.deleteUser(studentId);
         throw;
-    }
+    }//创建studentrecord保存资料与异常处理
 
     LogManager::instance().record(admin.getAccount(), admin.roleName(),
-                                  "管理员新增学生", studentId);
+                                  "管理员新增学生", studentId);//记录日志
     return true;
 }
 
@@ -308,7 +312,9 @@ bool AdminService::addAdmin(const User& admin,
                                   "管理员新增管理员", account);
     return true;
 }
-//删除用户
+
+
+//5.删除用户
 bool AdminService::deleteUser(const User& admin, const std::string& account) {
     requireAdmin(admin);
 
@@ -323,7 +329,9 @@ bool AdminService::deleteUser(const User& admin, const std::string& account) {
                                   "管理员删除账号", account);
     return true;
 }
-//启用/禁用账号
+
+
+//6.启用/禁用账号
 bool AdminService::setEnabled(const User& admin, const std::string& account,
                               bool enabled) {
     requireAdmin(admin);
@@ -340,7 +348,9 @@ bool AdminService::setEnabled(const User& admin, const std::string& account,
                                   account);
     return true;
 }
-//密码重置
+
+
+//7.密码重置
 bool AdminService::resetPassword(const User& admin, const std::string& account,
                                  const std::string& newRawPassword) {
     requireAdmin(admin);
@@ -353,7 +363,9 @@ bool AdminService::resetPassword(const User& admin, const std::string& account,
                                   "管理员重置密码", account);
     return true;
 }
-//一次性重置密码
+
+
+//8.一次性重置密码：遍历用户，保存一次
 bool AdminService::resetAllPasswords(const User& admin,
                                      const std::string& defaultRawPassword) {
     requireAdmin(admin);
@@ -372,7 +384,9 @@ bool AdminService::resetAllPasswords(const User& admin,
         "账号数 " + std::to_string(users_.getAll().size()));
     return true;
 }
-//批量操作
+
+
+//9.批量操作:新增，启用/禁用，删除
 std::string AdminService::batchAddStudents(const User& admin,
                                            const std::string& path) {
     requireAdmin(admin);
@@ -382,7 +396,7 @@ std::string AdminService::batchAddStudents(const User& admin,
     for (const auto& line : FileManager::readLines(path)) {
         if (line.empty()) {
             continue;
-        }
+        }//跳过空行
 
         const auto parts = split(line);
         if (parts.size() != 6) {
@@ -497,7 +511,9 @@ std::string AdminService::batchDeleteUsers(const User& admin,
                                   "批量删除账号（仅账号）", path + "，" + summary);
     return summary;
 }
-//学生/教师资料
+
+
+//10.学生/教师资料管理：查看，修改，删除
 std::vector<std::string> AdminService::listStudents(const User& admin) const {
     requireAdmin(admin);
 
@@ -518,7 +534,7 @@ std::vector<std::string> AdminService::listTeachers(const User& admin) const {
     }
     return formatTable({"工号", "姓名", "电话"}, rows);
 }
-
+//修改资料
 bool AdminService::updateStudent(const User& admin, const std::string& studentId,
                                  const std::string& name,
                                  const std::string& gender,
@@ -531,13 +547,13 @@ bool AdminService::updateStudent(const User& admin, const std::string& studentId
     if (index < 0) {
         return false;
     }
-
+//改资料
     students[static_cast<std::size_t>(index)].name = name;
     students[static_cast<std::size_t>(index)].gender = gender;
     students[static_cast<std::size_t>(index)].grade = grade;
     students[static_cast<std::size_t>(index)].phone = phone;
-    saveStudents(dataDir_, students);
-
+    saveStudents(dataDir_, students);//显式类型转换，将已经确认非负的 int 下标转换为无符号整数类型
+//改对象
     if (User* user = findUser(users_, studentId)) {
         if (auto* student = dynamic_cast<Student*>(user)) {
             student->setName(name);
@@ -545,13 +561,13 @@ bool AdminService::updateStudent(const User& admin, const std::string& studentId
             student->setGrade(grade);
             student->setPhone(phone);
         }
-    }
+    }//把user类转换成student类，调用派生类特有函数
 
     LogManager::instance().record(admin.getAccount(), admin.roleName(),
                                   "管理员修改学生资料", studentId);
     return true;
 }
-
+//删除资料
 bool AdminService::deleteStudent(const User& admin,
                                  const std::string& studentId) {
     requireAdmin(admin);
@@ -576,7 +592,7 @@ bool AdminService::deleteStudent(const User& admin,
         if (item.removeStudent(studentId)) {
             classChanged = true;
         }
-    }
+    }//遍历所有班级删除学生
     if (classChanged) {
         saveClasses(dataDir_, classes);
         changed = true;
@@ -665,7 +681,9 @@ bool AdminService::deleteTeacher(const User& admin,
     }
     return changed;
 }
-//成绩
+
+
+//11.成绩管理：筛选，新增/修改，删除
 std::vector<std::string> AdminService::listScores(
     const User& admin, const std::string& studentId,
     const std::string& courseId) const {
@@ -708,7 +726,7 @@ bool AdminService::setScore(const User& admin, const std::string& studentId,
         throw SmsException("课程不存在：" + courseId);
     }
 
-    Score checked(studentId, courseId, value);   // 校验 0—100
+    Score checked(studentId, courseId, value);//校验 0—100
     auto scores = loadScores(dataDir_);
 
     bool found = false;
@@ -719,10 +737,10 @@ bool AdminService::setScore(const User& admin, const std::string& studentId,
             found = true;
             break;
         }
-    }
+    }//成绩不存在则新增
     if (!found) {
         scores.push_back(checked);
-    }
+    }//存在则修改
     saveScores(dataDir_, scores);
 
     LogManager::instance().record(admin.getAccount(), admin.roleName(),
@@ -752,7 +770,9 @@ bool AdminService::deleteScore(const User& admin, const std::string& studentId,
                                   "管理员删除成绩", studentId + " " + courseId);
     return true;
 }
-//班级
+
+
+//12.班级管理：名单，增删，增删学生/老师
 std::vector<std::string> AdminService::listClasses(const User& admin) const {
     requireAdmin(admin);
 
@@ -769,7 +789,7 @@ std::vector<std::string> AdminService::listClasses(const User& admin) const {
         rows.push_back({item.getName(), item.getTeacherId(), studentText});
     }
     return formatTable({"班级", "班主任", "学生名单"}, rows);
-}
+}//遍历名单生成表格
 
 bool AdminService::addClass(const User& admin, const std::string& className,
                             const std::string& teacherId) {
@@ -848,7 +868,7 @@ bool AdminService::addStudentToClass(const User& admin,
         return false;
     }
 
-    classes[static_cast<std::size_t>(index)].addStudent(studentId);
+    classes[static_cast<std::size_t>(index)].addStudent(studentId);//防止同一学生在班级重复出现
     saveClasses(dataDir_, classes);
     LogManager::instance().record(admin.getAccount(), admin.roleName(),
                                   "管理员把学生加入班级",
@@ -877,7 +897,9 @@ bool AdminService::removeStudentFromClass(const User& admin,
                                   className + " " + studentId);
     return true;
 }
-//课程
+
+
+//13.课程管理：查看，新增，修改，删除
 std::vector<std::string> AdminService::listSubjects(const User& admin) const {
     requireAdmin(admin);
 
@@ -957,7 +979,9 @@ bool AdminService::deleteSubject(const User& admin,
                                   "管理员删除课程", courseId);
     return true;
 }
-//日志
+
+
+//14.15.16日志管理：查询，导出，清空
 std::vector<std::string> AdminService::queryLogs(const User& admin,
                                                  const std::string& account,
                                                  const std::string& keyword) const {
@@ -984,7 +1008,9 @@ bool AdminService::clearLogs(const User& admin) {
                                   "清空操作日志");
     return true;
 }
-//备份
+
+
+//17.18数据备份
 bool AdminService::backupAll(const User& admin) {
     requireAdmin(admin);
 
@@ -1019,7 +1045,7 @@ bool AdminService::restoreAll(const User& admin) {
         return false;
     }
 
-    // 先记日志，再重新加载；加载成功后 admin 引用失效，调用方必须立即返回
+    //先记日志，再重新加载；加载成功后 admin 引用失效，调用方必须立即返回
     LogManager::instance().record(admin.getAccount(), admin.roleName(),
                                   "恢复数据",
                                   std::to_string(restored) + " 个文件");
